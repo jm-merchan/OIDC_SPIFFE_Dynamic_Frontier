@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 30">
+<title>Lumen</title>
+<!-- Matches .brand-mark: an accent dot inside a ring of the page tone. -->
+<style>.ring{stroke:#f4e8e0}@media(prefers-color-scheme:dark){.ring{stroke:#1e1b1a}}</style>
+<circle cx="15" cy="15" r="15" fill="#ff4d1a"/>
+<circle class="ring" cx="15" cy="15" r="11.500" fill="none" stroke-width="7"/>
+</svg>

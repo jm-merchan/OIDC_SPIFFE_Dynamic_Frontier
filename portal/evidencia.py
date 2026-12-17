@@ -1,0 +1,403 @@
+"""Proyección de intercambios HTTP observados para el inspector local de Lumen."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import math
+import re
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import requests
+
+OCULTO = "[redacted]"
+SIN_LECTURA = "[body not buffered]"
+LIMITE = 128 * 1024
+CORTADO = "[capture limit]"
+RUTAS = {
+    "database/creds/chatbot-readonly", "database/creds/chatbot-readwrite",
+    "transit/encrypt/lumen-applications", "transit/decrypt/lumen-applications",
+    "transform/encode/lumen-dni", "transform/encode/lumen-iban",
+    "transform/decode/lumen-dni", "transform/decode/lumen-iban",
+    "database/creds/serie-aprobacion", "transit/encrypt/serie-lab", "kv/data/permitido", "kv/data/restringido",
+    "auth/token/revoke-oauth", "identity/entity/name/serie-lab-agente",
+    "auth/serie-lab-operador/login", "identity/entity-alias",
+    "agent-registry/register", "agent-registry/registration/display-name/serie-lab-agente",
+    "sys/policies/acl/serie-lab-agente",
+    "identity/entity/name/serie-lab-lector", "agent-registry/registration/display-name/serie-lab-lector",
+    "auth/serie-registro-operador/login", "sys/leases/lookup", "sys/leases/revoke",
+}
+CAMPOS_TOKEN = {"access_token", "actor_token", "subject_token", "id_token", "refresh_token", "client_token"}
+PARAMETROS = {"plaintext", "key_version", "batch_input","transformation","ciphertext","context"}
+SINTETICOS = {"bHVtZW4tcmFyLWFwcHJvdmVk","bHVtZW4tcmFyLWJsb2NrZWQ=","bHVtZW4tcmFyLW90aGVy"}
+CAPACIDADES = {"read", "update", "deny", "create", "delete", "list", "patch", "sudo"}
+TIPOS_OAUTH = {
+    "urn:openid:params:grant-type:ciba", "authorization_code", "client_credentials", "refresh_token", "Bearer", "bearer",
+    "urn:ietf:params:oauth:grant-type:token-exchange",
+    "urn:ietf:params:oauth:token-type:access_token",
+    "urn:ietf:params:oauth:token-type:id_token",
+}
+CABECERAS = {s.lower(): s for s in (
+    "Authorization", "X-Vault-Token", "X-Vault-Namespace", "Content-Type",
+    "Content-Length", "traceparent", "Accept", "Cookie", "Set-Cookie", "X-Request-Id",
+)}
+
+
+def entero(valor):
+    if type(valor) is int and abs(valor) < 2**53:
+        return valor
+    if isinstance(valor, str) and re.fullmatch(r"[0-9]{1,14}", valor):
+        return valor
+    return OCULTO
+
+
+def huella(valor):
+    return hashlib.sha256(valor.encode("utf-8", errors="replace")).hexdigest()
+
+
+def identificador(valor):
+    """Los IDs de SCIM, UUID y clientes de la serie son metadatos de la llamada."""
+    if not isinstance(valor, str) or not valor:
+        return OCULTO
+    if (re.fullmatch(r"[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", valor)
+            or re.fullmatch(r"(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{10}", valor)
+            or valor in {"alice", "bob", "serie-agente", "serie-lab-agente"}):
+        return valor
+    return "sha256:" + huella(valor)
+
+
+def origen_verify(valor):
+    if not isinstance(valor, str):
+        return OCULTO
+    try:
+        u = urlsplit(valor)
+        if (u.scheme == "https" and u.hostname and re.fullmatch(r"[a-z0-9-]+\.verify\.ibm\.com", u.hostname)
+                and u.path in {"", "/oauth2", "/oauth2/token", "/oauth2/ciba"} and not u.username and not u.password
+                and not u.query and not u.fragment and u.port in {443, None}):
+            return f"https://{u.netloc}{u.path}"
+    except ValueError:
+        pass
+    return OCULTO
+
+
+def scope(valor):
+    # También se mantiene la forma de lista cuando el emisor la utiliza.
+    if isinstance(valor, list):
+        return [scope(v) for v in valor[:12] if isinstance(v, str)]
+    if isinstance(valor, str) and len(valor) <= 128 and set(valor.split()) <= {"openid", "email", "profile", "offline_access"}:
+        return valor
+    return OCULTO
+
+
+def rar(valor):
+    if isinstance(valor, str):
+        try:
+            valor = json.loads(valor)
+        except (ValueError, RecursionError):
+            return OCULTO
+    if not isinstance(valor, list):
+        return OCULTO
+    resultado = []
+    for entrada in valor[:16]:
+        if not isinstance(entrada, dict):
+            resultado.append(OCULTO)
+            continue
+        fila = {}
+        for k, v in entrada.items():
+            if k == "type":
+                fila[k] = v if v == "vault:path_access" else OCULTO
+            elif k == "path":
+                fila[k] = v if isinstance(v, str) and v in RUTAS else OCULTO
+            elif k == "capabilities" and isinstance(v, list):
+                fila[k] = [c if isinstance(c, str) and c in CAPACIDADES else OCULTO for c in v[:12]]
+            elif k == "required_parameters" and isinstance(v, list):
+                fila[k] = [p if isinstance(p, str) and p in PARAMETROS else OCULTO for p in v[:12]]
+            elif k in {"allowed_parameters", "denied_parameters"} and isinstance(v, dict):
+                fila[k] = {p: [valor_parametro(p,a) for a in valores[:12]]
+                           for p, valores in v.items() if p in PARAMETROS and isinstance(valores, list)}
+        resultado.append(fila)
+    if len(valor) > 16:
+        resultado.append(CORTADO)
+    return resultado
+
+
+def valor_parametro(campo, valor):
+    if campo == "key_version":
+        return entero(valor)
+    if isinstance(valor,str):
+        if campo == "plaintext" and valor in SINTETICOS:
+            return valor
+        if campo == "ciphertext" and valor.startswith("vault:v"):
+            return "sha256:"+huella(valor)
+    return OCULTO
+
+
+def token_observado(valor, lugar, tokens):
+    if not isinstance(valor, str) or not valor or len(valor) > LIMITE:
+        return OCULTO
+    firma = huella(valor)
+    cabecera, claims = {}, {}
+    partes = valor.split(".")
+    # Una referencia opaca sigue siendo correlacionable. La inspección de JWT nunca autentica.
+    if len(partes) == 3 and all(re.fullmatch(r"[A-Za-z0-9_-]+", p) for p in partes[:2]):
+        try:
+            h, c = [json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4))) for p in partes[:2]]
+        except (ValueError, UnicodeError, RecursionError):
+            h, c = {}, {}
+        if isinstance(h, dict) and isinstance(c, dict):
+            for k, v in h.items():
+                if k == "alg" and isinstance(v, str) and re.fullmatch(r"(?:RS|ES|PS|HS)(?:256|384|512)|EdDSA", v):
+                    cabecera[k] = v
+                elif k == "typ" and v in ("JWT", "at+jwt"):
+                    cabecera[k] = v
+                elif k == "kid":
+                    cabecera[k] = identificador(v)
+            for k, v in c.items():
+                if k in {"sub", "azp", "client_id", "jti"}:
+                    claims[k] = identificador(v)
+                elif k in {"iat", "nbf", "exp", "auth_time"}:
+                    claims[k] = v if isinstance(v, float) and math.isfinite(v) and abs(v) < 2**53 else entero(v)
+                elif k == "iss":
+                    claims[k] = origen_verify(v)
+                elif k == "aud":
+                    def audiencia(a):
+                        url = origen_verify(a)
+                        return identificador(a) if url == OCULTO else url
+                    claims[k] = [audiencia(a) for a in v[:8]] if isinstance(v, list) else audiencia(v)
+                elif k in {"actor-token", "act", "may_act"} and isinstance(v, dict):
+                    claims[k] = {n: identificador(a) for n, a in v.items() if n in {"sub", "client_id"}}
+                elif k == "scope":
+                    claims[k] = scope(v)
+                elif k == "groups" and isinstance(v, list):
+                    claims[k] = [g if isinstance(g, str) and g in {"vault-agentic-serie-writers",
+                                 "vault-agentic-serie-supervisors"} else identificador(g) for g in v[:12]]
+                elif k == "authorization_details":
+                    claims[k] = rar(v)
+    if len(json.dumps(claims)) > 4096 and "authorization_details" in claims:
+        claims["authorization_details"] = CORTADO
+    tokens.append(dict(location=lugar, sha256=firma, header=cabecera, claims=claims))
+    return "sha256:" + firma
+
+
+def servicio_y_url(request):
+    try:
+        u = urlsplit(str(request.url))
+        host = u.hostname or ""
+        sufijo = "?" + OCULTO if u.query else ""
+        if u.scheme == "https" and host == "api.openai.com" and u.port in {443, None} and u.path == "/v1/chat/completions":
+            return "openai", f"https://{u.netloc}{u.path}{sufijo}" if not u.username and not u.password else OCULTO, u.path
+        if u.path in ("/oauth2/token","/oauth2/ciba") and origen_verify("https://" + host + u.path) != OCULTO and u.scheme == "https" and u.port in {443, None}:
+            return "verify", "https://" + host + u.path + sufijo, u.path
+        if u.scheme == "https" and host in {"127.0.0.1", "localhost"} and u.port == 28443 and u.path.startswith("/v1/"):
+            ruta = u.path.removeprefix("/v1/")
+            return "vault", f"https://{host}:28443/v1/" + (ruta if ruta in RUTAS else OCULTO) + sufijo, ruta
+    except ValueError:
+        pass
+    return "", OCULTO, ""
+
+
+def headers(origen, servicio, lado, tokens):
+    salida = {}
+    for clave, valor in origen.items():
+        k = CABECERAS.get(clave.lower())
+        if not k:
+            continue
+        v = OCULTO
+        if not isinstance(valor, str):
+            salida[k] = OCULTO
+            continue
+        if k == "X-Vault-Token" and servicio == "vault" and lado == "request":
+            v = token_observado(valor, "request.headers.X-Vault-Token", tokens)
+        elif k == "Authorization":
+            esquema = valor.partition(" ")[0].lower()
+            if esquema in {"bearer", "basic"}:
+                v = esquema.capitalize() + " " + OCULTO
+        elif k == "X-Vault-Namespace" and valor in {"serie", "serie-lab"}:
+            v = valor
+        elif k == "Content-Length":
+            v = entero(valor)
+        elif k in {"Accept", "Content-Type"} and re.fullmatch(
+                r"(?:application/(?:json|x-www-form-urlencoded)|text/(?:event-stream|plain)|\*/\*)(?:;\s*charset=utf-8)?", valor, re.I):
+            v = valor
+        elif k == "traceparent" and lado == "request" and re.fullmatch(r"00-(?!0{32}-)[0-9a-f]{32}-(?!0{16}-)[0-9a-f]{16}-01", valor):
+            v = valor
+        elif k == "X-Request-Id":
+            v = identificador(valor)
+        salida[k] = v
+    return salida
+
+
+def cuerpo_buffer(objeto, es_peticion):
+    # requests.Response.content podría consumir el socket. En ambos clientes solo miramos bytes ya materializados.
+    if isinstance(objeto, requests.Response):
+        contenido = getattr(objeto, "_content", False)
+        if contenido is False:
+            return SIN_LECTURA
+    elif isinstance(objeto, requests.PreparedRequest):
+        contenido = objeto.body
+    else:
+        try:
+            contenido = objeto.content
+        except (httpx.RequestNotRead, httpx.ResponseNotRead):
+            return SIN_LECTURA
+    if contenido is None or contenido == b"" or contenido == "":
+        return None
+    if not isinstance(contenido, (bytes, str)):
+        return SIN_LECTURA
+    if len(contenido) > LIMITE:
+        return CORTADO
+    try:
+        if es_peticion and objeto.headers.get("Content-Type", "").lower().startswith("application/x-www-form-urlencoded"):
+            if isinstance(contenido, bytes):
+                contenido = contenido.decode("ascii")
+            campos = parse_qs(contenido, keep_blank_values=True, max_num_fields=48)
+            return {k: v[0] if len(v) == 1 else v for k, v in campos.items()}
+        return json.loads(contenido)
+    except (ValueError, UnicodeError, RecursionError):
+        return OCULTO
+
+
+def datos_verify(datos, lado, tokens):
+    salida = {}
+    for k, v in datos.items():
+        if k in CAMPOS_TOKEN:
+            salida[k] = token_observado(v, f"{lado}.body.{k}", tokens)
+        elif k in {"grant_type", "token_type", "subject_token_type", "actor_token_type", "requested_token_type", "issued_token_type"}:
+            salida[k] = v if isinstance(v, str) and v in TIPOS_OAUTH else OCULTO
+        elif k == "authorization_details":
+            salida[k] = rar(v)
+        elif k == "scope":
+            salida[k] = scope(v)
+        elif k == "auth_req_id" or k == "login_hint":
+            salida[k] = OCULTO
+        elif k == "prompt" and lado == "request" and v == "consent":
+            salida[k] = v
+        elif k == "binding_message":
+            salida[k] = v if isinstance(v,str) and re.fullmatch(r"Lumen serie [a-f0-9]{8} [a-f0-9]{6}",v) else OCULTO
+        elif k == "error" and isinstance(v,str) and v in {"authorization_pending","slow_down","access_denied","expired_token","invalid_grant","invalid_binding_message","unauthorized_client","invalid_request"}:
+            salida[k] = v
+        elif k in {"interval", "requested_expiry", "expires_in", "refresh_token_expires_in"}:
+            salida[k] = entero(v)
+        elif k == "client_id":
+            salida[k] = identificador(v)
+        elif k in {"code", "client_secret", "code_verifier", "state", "nonce", "error_description", "error"}:
+            salida[k] = OCULTO
+        elif k == "redirect_uri":
+            salida[k] = v if v in ("http://localhost:28088/auth/callback", "http://127.0.0.1:28088/auth/callback") else OCULTO
+    return salida
+
+
+def datos_openai(datos):
+    salida = {}
+    for k in ("model", "usage"):
+        if k == "model" and isinstance(datos.get(k), str):
+            modelo = datos[k]
+            salida[k] = modelo if re.fullmatch(r"(?:gpt-(?:3\.5-turbo|4o?|[45]\.[0-9]{1,2}|5)|o[134])(?:-(?:mini|nano|pro))?(?:-20[0-9]{2}-[0-9]{2}-[0-9]{2})?", modelo) else OCULTO
+        if k == "usage" and isinstance(datos.get(k), dict):
+            uso = datos[k]
+            salida[k] = {n: entero(uso[n]) for n in ("prompt_tokens", "completion_tokens", "total_tokens") if n in uso}
+    return salida
+
+
+def datos_vault(datos, ruta, lab, tokens, lugar, cifrado_sintetico=False, nivel=0):
+    """Sólo los valores de demostración conocidos se muestran en cuerpos del namespace de pruebas."""
+    salida = {}
+    for k, v in datos.items():
+        if k == "errors" and isinstance(v, list):
+            error = (r"(?:permission denied|invalid token|missing client token|agent with provided display_name does not exist"
+                     r"|invalid request|OAuth credentials require the entity to have an agent registration"
+                     r"|CEILING_POLICY_DENIED: Actor ceiling policy denied permission"
+                     r"|RAR_PARAMETER_DENIED: Request parameters do not satisfy RAR constraints)")
+            formato = rf"(?:{error}|[1-9] errors? occurred:(?:\s*\*\s*{error}){{1,4}})\s*"
+            salida[k] = [s if isinstance(s, str) and len(s) <= 240 and re.fullmatch(formato, s, re.I)
+                         else OCULTO for s in v[:4]]
+        elif k == "request_id" or (lab and k == "unique_id" and ruta == "auth/token/revoke-oauth"):
+            salida[k] = identificador(v)
+        elif k in {"lease_duration", "ttl", "version", "key_version", "exp"}:
+            salida[k] = entero(v)
+        elif k in {"disabled", "renewable", "destroyed", "optional_authorization_details", "no_default_ceiling_policy"} and type(v) is bool:
+            salida[k] = v
+        elif lab and k in {"id", "entity_id", "external_id", "canonical_id"}:
+            salida[k] = identificador(v)
+        elif lab and k in {"name", "display_name"}:
+            salida[k] = v if v in ("serie-lab-agente","serie-lab-lector") else OCULTO
+        elif lab and k in {"ceiling_policies", "policies", "token_policies", "group_ids"} and isinstance(v, list):
+            salida[k] = [x if x in ("serie-lab-agente","serie-lab-operador","serie-lab-lectura","serie-lab-sin-datos","serie-registro-operador","default") else OCULTO for x in v[:12]]
+        elif lab and k == "client_token" and ruta in {"auth/serie-registro-operador/login","auth/serie-lab-operador/login"} and lugar == "response.body.auth":
+            salida[k] = token_observado(v, lugar + ".client_token", tokens)
+        elif k == "plaintext":
+            salida[k] = v if lab and ruta == "transit/encrypt/serie-lab" and v == "THVtZW4=" else valor_parametro(k,v)
+        elif k == "context" and v == "ZGVtbw==":
+            salida[k] = v
+        elif k == "value" and v == "lumen-rar-synthetic-document":
+            salida[k] = v
+        elif k == "ciphertext" and ruta == "transit/decrypt/lumen-applications":
+            salida[k] = valor_parametro(k,v)
+        elif lab and k == "lease_id" and isinstance(v,str) and v.startswith("database/creds/chatbot-readonly/"):
+            salida[k] = "sha256:"+huella(v)
+        elif k == "ciphertext" and cifrado_sintetico:
+            salida[k] = v if isinstance(v, str) and re.fullmatch(r"vault:v[0-9]{1,6}:[A-Za-z0-9+/=]{1,160}", v) else OCULTO
+        elif k == "dato" and lab and ruta in {"kv/data/permitido", "kv/data/restringido"}:
+            salida[k] = v if v == "Ejemplo de Lumen · " + ruta.rsplit("/", 1)[-1] else OCULTO
+        elif k in {"batch_input", "batch_results", "aliases"} and isinstance(v, list) and nivel < 3:
+            salida[k] = [datos_vault(x, ruta, lab, tokens, lugar + "." + k, cifrado_sintetico, nivel + 1) if isinstance(x, dict) else OCULTO for x in v[:8]]
+        elif k in {"data", "metadata", "auth"} and isinstance(v, dict) and nivel < 3:
+            salida[k] = datos_vault(v, ruta, lab, tokens, lugar + "." + k, cifrado_sintetico, nivel + 1)
+        elif k == "issuer" and lab and ruta in {"auth/token/revoke-oauth", "identity/entity-alias"}:
+            salida[k] = origen_verify(v)
+        elif k == "transformation":
+            salida[k] = v if v in ("lumen-dni", "lumen-iban") else OCULTO
+        elif k in {"username", "password", "value", "encoded_value", "decoded_value", "ciphertext", "lease_id", "role_id",
+                   "secret_id", "client_token", "accessor", "data", "auth", "metadata", "warnings", "wrap_info"}:
+            salida[k] = None if v is None else OCULTO
+    return salida
+
+
+def cuerpo(objeto, servicio, ruta, lab, lado, tokens, cifrado_sintetico=False):
+    datos = cuerpo_buffer(objeto, lado == "request")
+    if not isinstance(datos, dict):
+        return datos if datos is None or (isinstance(datos, str) and datos in {SIN_LECTURA, CORTADO}) else OCULTO
+    if servicio == "verify":
+        return datos_verify(datos, lado, tokens)
+    if servicio == "openai":
+        return datos_openai(datos)
+    if servicio == "vault":
+        return datos_vault(datos, ruta, lab, tokens, lado + ".body", cifrado_sintetico)
+    return OCULTO
+
+
+def intercambio(request, response):
+    servicio, url, ruta = servicio_y_url(request)
+    lab = servicio == "vault" and request.headers.get("X-Vault-Namespace") == "serie-lab"
+    tokens = []
+    peticion = dict(method=request.method if request.method in {"POST", "GET", "DELETE", "PUT", "PATCH", "LIST"} else OCULTO,
+                    url=url, headers=headers(request.headers, servicio, "request", tokens),
+                    body=cuerpo(request, servicio, ruta, lab, "request", tokens))
+    respuesta = None
+    if response is not None:
+        prueba = False
+        if lab and ruta == "transit/encrypt/serie-lab" and isinstance(peticion["body"], dict):
+            datos = peticion["body"]
+            if "batch_input" in datos:
+                lote = datos["batch_input"]
+                prueba = isinstance(lote, list) and 0 < len(lote) < 8 and all(
+                    isinstance(item, dict) and item.get("plaintext") == "THVtZW4=" for item in lote)
+            else:
+                prueba = datos.get("plaintext") == "THVtZW4="
+        respuesta = dict(status=response.status_code, headers=headers(response.headers, servicio, "response", tokens),
+                         body=cuerpo(response, servicio, ruta, lab, "response", tokens, prueba))
+    for mensaje in (peticion, respuesta):
+        if mensaje is not None and len(json.dumps(mensaje["body"])) > 8192:
+            mensaje["body"] = CORTADO
+    return {"http": {"request": peticion, "response": respuesta}, "tokens": tokens}
+
+
+def capturar(response):
+    """Captura una respuesta con su propia petición preparada. Nunca consume un stream."""
+    return intercambio(response.request, response)
+
+
+def capturar_peticion(prepared_request):
+    """Registra exclusivamente la petición observada cuando falla el transporte."""
+    return intercambio(prepared_request, None)

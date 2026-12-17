@@ -1,0 +1,8 @@
+---
+import Portal from "../../layouts/Portal.astro";
+import Inbox from "../../components/applications/Inbox.vue";
+import { langPaths, type Lang } from "../../lib/i18n";
+export const getStaticPaths = langPaths;
+const lang = Astro.params.lang as Lang;
+---
+<Portal lang={lang} actual="Solicitudes"><Inbox client:only="vue"/></Portal>

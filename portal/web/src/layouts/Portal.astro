@@ -1,0 +1,59 @@
+---
+import Base from "./Base.astro";
+import ArchitectureMap from "../components/ArchitectureMap.vue";
+import LiveCallFlow from "../components/LiveCallFlow.vue";
+import ScrollTop from "../components/ScrollTop.astro";
+import Actividad from "../components/Actividad.vue";
+import IdentityLayers from "../components/chat/IdentityLayers.vue";
+import Cuenta from "../components/Cuenta.vue";
+import LanguageSwitch from "../components/LanguageSwitch.astro";
+import { translator, type Lang } from "../lib/i18n";
+interface Props { lang: Lang; actual: string }
+const { lang, actual } = Astro.props;
+const t = translator(lang);
+const sidebar = ["Asistente", "Solicitudes", "Nueva solicitud"].includes(actual);
+const paginas = [["/", "Asistente"], ["/solicitud", "Nueva solicitud"], ["/solicitudes", "Solicitudes"], ["/laboratorio", "Laboratorio"], ["/trazas", "Trazas"]];
+---
+<Base lang={lang} title={actual}>
+  <header class="wrap app-header wrap-wide">
+    <a class="brand ui" href="/" aria-label={t("Lumen, inicio")}><span class="brand-mark" aria-hidden="true"></span>lumen</a>
+    <div class="row herramientas"><LanguageSwitch lang={lang}/><Cuenta client:only="vue"/></div>
+  </header>
+  <main class="wrap wrap-wide">
+    {actual === "Asistente" && <div class="mapa"><ArchitectureMap client:only="vue"/></div>}
+    <div class:list={["serie", {"serie-amplia": !sidebar}]}>
+    <aside class="navpane">
+      <nav aria-label={t("Navegación principal")} class="rail">
+        <span class="label">{t("Tu espacio Lumen")}</span>
+        {paginas.map(([href,titulo]) => <a href={href} aria-current={titulo === actual ? "page" : undefined}>{t(titulo)}</a>)}
+        {sidebar && <a class="permisos-movil" href="#quien-interviene">{t("Quién interviene en Vault")}</a>}
+      </nav>
+    </aside>
+    <div class="contenido"><slot/></div>
+    {sidebar && <aside class="stack lateral" aria-label={t("Permisos y actividad de la sesión")}>
+      <IdentityLayers client:only="vue"/>
+      <details class="arquitectura roles">
+        <summary class="ui">{t("Permisos de la demo")}</summary>
+        <dl><dt>{t("Alice · escritora")}</dt><dd>{t("Consulta tarifas y guarda solicitudes.")}</dd><dt>{t("Bob · supervisor")}</dt><dd>{t("Consulta la bandeja y revela los campos protegidos.")}</dd></dl>
+      </details>
+      <Actividad client:only="vue"/>
+    </aside>}
+    </div>
+  </main>
+  <LiveCallFlow client:only="vue"/>
+  <ScrollTop lang={lang} raised/>
+</Base>
+<style>
+.serie{display:grid;grid-template-columns:minmax(9rem,0.65fr) minmax(0,2.7fr) minmax(15rem,1fr);gap:clamp(1rem,2.4vw,2.8rem);align-items:start;padding-block:var(--space-6) var(--space-16)}
+.rail,.arquitectura{background:var(--c-surface);border-radius:var(--radius-md);padding:var(--space-4)}
+.rail{display:grid;gap:4px}.rail .label{margin:0 10px 12px}.rail a{padding:.52rem .7rem;border-radius:var(--radius-sm);text-decoration:none;font-weight:var(--type-weight-ui);color:var(--c-text-2)}
+.rail a[aria-current],.rail a:hover{background:var(--c-surface-2);color:var(--c-text)}.contenido{min-width:0}
+summary{cursor:pointer}.mapa{padding-top:var(--space-4)}
+.permisos-movil{display:none}
+@media(max-width:700px){.permisos-movil{display:inline}}
+.roles dd{color:var(--c-text-2);font-size:.875rem}
+.roles dt{margin-top:1rem;font-weight:600}.lateral{gap:var(--space-3)}
+.serie-amplia{grid-template-columns:minmax(9rem,.65fr) minmax(0,3.7fr)}
+@media(max-width:1050px){.serie{grid-template-columns:minmax(0,2fr) minmax(15rem,1fr)}.serie-amplia{grid-template-columns:minmax(0,1fr)}.navpane{grid-column:1/-1}.rail{display:flex;flex-wrap:wrap;align-items:center}.rail .label{margin:0 .6rem}}
+@media(max-width:700px){.serie{grid-template-columns:minmax(0,1fr);padding-top:.6rem}.rail{padding:.4rem}.rail .label{display:none}.app-header{gap:.4rem}.app-header :global(.row){justify-content:flex-end;gap:.35rem}.lateral{margin-top:1rem}.rail a{font-size:.9rem}}
+</style>

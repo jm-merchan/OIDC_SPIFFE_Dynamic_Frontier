@@ -1,0 +1,57 @@
+/* Diagram classes, as in the Personal Site (site/src/styles/global.css): inline SVG that follows the theme.
+   No borders: boxes are told apart by tone (bg ↔ surface). Arrows are drawn step by step. */
+.diagram { margin: 0; }
+.diagram .frame { overflow-x: auto; }
+.diagram .frame.is-card { background: var(--c-surface); border-radius: var(--radius-card); }
+.diagram .frame > svg { display: block; width: 100%; height: auto; }
+.diagram figcaption { margin-top: var(--space-3); font-size: var(--type-scale-xs); color: var(--c-text-3); }
+.dg-mono { font-family: var(--font-mono), ui-monospace, monospace; font-size: 12px; fill: var(--c-text); white-space: pre; }
+.dg-ui { font-family: var(--font-sans), system-ui, sans-serif; font-size: 14.5px; font-weight: var(--type-weight-ui); font-variation-settings: "ROND" var(--roundness-ui); fill: var(--c-text); }
+.dg-label { font-family: var(--font-mono), ui-monospace, monospace; font-size: 10.5px; letter-spacing: var(--type-tracking-label); text-transform: uppercase; fill: var(--c-text-3); }
+.dg-2 { fill: var(--c-text-2); }
+.dg-3 { fill: var(--c-text-3); }
+.dg-halo { paint-order: stroke; stroke: var(--c-surface); stroke-width: 6px; stroke-linejoin: round; }
+.dg-zone { fill: var(--c-surface); }
+.dg-box { fill: var(--c-bg); }
+.dg-life { stroke: var(--c-border); stroke-width: 1.5; }
+.dg-arrow { stroke: var(--c-text); stroke-width: 1.5; fill: none; }
+.dg-arrow.is-reply { stroke: var(--c-text-3); stroke-dasharray: 5 5; }
+.dg-head { fill: var(--c-text); }
+.dg-head.is-reply { fill: var(--c-text-3); }
+.dg-dot { fill: var(--c-text); }
+.dg-error .dg-arrow, .dg-error .dg-arrow.is-reply { stroke: var(--color-danger); }
+.dg-error .dg-head, .dg-error .dg-dot { fill: var(--color-danger); }
+.dg-num { fill: var(--c-text); }
+.dg-num-ink { font-family: var(--font-mono), ui-monospace, monospace; font-size: 12px; font-weight: 700; fill: var(--c-bg); }
+
+/* Step by step: each `.dg-step` appears in order with the delay `--d`, and solid arrows are traced from start to end.
+   `anim` and `play` are set by script (lib/replay.ts or the Vue components); without them the diagram shows whole. */
+.dg-replay { display: flex; margin: 0 0 var(--space-3) auto; }
+.diagram.anim .dg-step { opacity: 0; }
+.diagram.anim.play .dg-step { animation: dg-in var(--motion-base) var(--motion-ease) var(--d, 0s) both; }
+.diagram.anim.play .dg-arrow.is-draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: dg-draw var(--dg-draw, 700ms) var(--motion-ease) var(--d, 0s) both; }
+@keyframes dg-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes dg-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .diagram.anim .dg-step { opacity: 1; animation: none !important; }
+  .diagram.anim.play .dg-arrow.is-draw { stroke-dasharray: none; animation: none !important; }
+}
+
+/* Architecture and sequence views use the same service selector for all identity patterns. */
+.arch .explorer { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+.arch .services { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.arch .service {
+  display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3);
+  background: var(--c-bg); border: 0; border-radius: var(--radius-pill); color: var(--c-text-2);
+  font: inherit; font-size: var(--type-scale-xs); font-weight: var(--type-weight-ui); font-variation-settings: "ROND" var(--roundness-ui); cursor: pointer;
+  transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
+}
+.arch .service:hover { color: var(--c-text); }
+.arch .service small { color: var(--c-text-3); }
+.arch .service small { font: 400 var(--type-scale-xs)/1.4 var(--font-mono), monospace; }
+/* The chosen scenario: the accent tint of `.pill-accent`. The ink fill is kept for the tabs one level above. */
+.arch .service[aria-pressed=true] { background: color-mix(in srgb, var(--color-accent) 16%, var(--c-surface)); color: var(--c-text); }
+.arch .service[aria-pressed=true] small { color: var(--c-text-2); }
+@media (max-width: 650px) {
+  .arch .service { flex-wrap: wrap; border-radius: var(--radius-sm); }
+}

@@ -1,0 +1,67 @@
+[
+  {
+    "id": "allowed",
+    "title": "Permitir una versión de cifrado",
+    "operation": "write",
+    "path": "transit/encrypt/lumen-applications",
+    "description": "allowed_parameters limita los nombres y valores admitidos. [] acepta cualquier valor de ese parámetro; los campos no enumerados quedan fuera.",
+    "parameters": {"allowed_parameters": {"plaintext": [], "key_version": ["1"]}},
+    "cases": [
+      {"id": "version-one", "label": "Versión permitida", "payload": {"plaintext": "bHVtZW4tcmFyLWFwcHJvdmVk", "key_version": "1"}, "expected": true, "reason": "key_version coincide con la cadena \"1\" permitida."},
+      {"id": "version-default", "label": "Valor fuera de la lista", "payload": {"plaintext": "bHVtZW4tcmFyLWFwcHJvdmVk", "key_version": "0"}, "expected": false, "reason": "\"0\" selecciona la versión actual en Transit, pero no está permitido por este RAR."},
+      {"id": "extra-field", "label": "Campo no enumerado", "payload": {"plaintext": "bHVtZW4tcmFyLWFwcHJvdmVk", "key_version": "1", "context": "ZGVtbw=="}, "expected": false, "reason": "context no figura en allowed_parameters."},
+      {"id": "numeric-value", "label": "Número frente a cadena", "payload": {"plaintext": "bHVtZW4tcmFyLWFwcHJvdmVk", "key_version": 1}, "expected": false, "reason": "Se compara el valor JSON exacto: 1 y \"1\" tienen tipos distintos. Consulta el resultado real de esta versión de Vault."}
+    ]
+  },
+  {
+    "id": "denied",
+    "title": "Prohibir el cifrado por lotes",
+    "operation": "write",
+    "path": "transit/encrypt/lumen-applications",
+    "description": "denied_parameters con [] prohíbe la presencia del parámetro, cualquiera que sea su valor. Aquí se permite cifrar un dato, pero se prohíbe batch_input.",
+    "parameters": {"denied_parameters": {"batch_input": []}},
+    "cases": [
+      {"id": "single", "label": "Un solo dato", "payload": {"plaintext": "bHVtZW4tcmFyLWFwcHJvdmVk"}, "expected": true, "reason": "La petición no contiene batch_input."},
+      {"id": "batch", "label": "Dos datos en un lote", "payload": {"batch_input": [{"plaintext": "bHVtZW4tcmFyLWFwcHJvdmVk"}, {"plaintext": "bHVtZW4tcmFyLW90aGVy"}]}, "expected": false, "reason": "La petición contiene el parámetro prohibido batch_input."}
+    ]
+  },
+  {
+    "id": "required",
+    "title": "Exigir una versión explícita",
+    "operation": "write",
+    "path": "transit/encrypt/lumen-applications",
+    "description": "required_parameters exige presencia, no un valor concreto. Transit admite omitir key_version; este RAR obliga a enviarlo.",
+    "parameters": {"required_parameters": ["key_version"]},
+    "cases": [
+      {"id": "present", "label": "Parámetro presente", "payload": {"plaintext": "bHVtZW4tcmFyLWFwcHJvdmVk", "key_version": "1"}, "expected": true, "reason": "key_version está presente."},
+      {"id": "absent", "label": "Parámetro omitido", "payload": {"plaintext": "bHVtZW4tcmFyLWFwcHJvdmVk"}, "expected": false, "reason": "Falta key_version, aunque Transit lo acepte sin esta restricción."},
+      {"id": "zero", "label": "Otro valor presente", "payload": {"plaintext": "bHVtZW4tcmFyLWFwcHJvdmVk", "key_version": "0"}, "expected": true, "reason": "required_parameters solo exige presencia; no impone la versión 1."}
+    ]
+  },
+  {
+    "id": "combined",
+    "title": "Combinar las tres restricciones",
+    "operation": "write",
+    "path": "transit/encrypt/lumen-applications",
+    "description": "Se permiten dos mensajes ficticios y la versión \"1\", se prohíbe uno de esos mensajes y se exige key_version. La denegación prevalece sobre la lista permitida.",
+    "parameters": {"allowed_parameters": {"plaintext": ["bHVtZW4tcmFyLWFwcHJvdmVk", "bHVtZW4tcmFyLWJsb2NrZWQ="], "key_version": ["1"]}, "denied_parameters": {"plaintext": ["bHVtZW4tcmFyLWJsb2NrZWQ="]}, "required_parameters": ["key_version"]},
+    "cases": [
+      {"id": "approved", "label": "Cumple las tres reglas", "payload": {"plaintext": "bHVtZW4tcmFyLWFwcHJvdmVk", "key_version": "1"}, "expected": true, "reason": "Valor permitido, no prohibido y parámetro obligatorio presente."},
+      {"id": "deny-wins", "label": "Permitido y prohibido a la vez", "payload": {"plaintext": "bHVtZW4tcmFyLWJsb2NrZWQ=", "key_version": "1"}, "expected": false, "reason": "denied_parameters prevalece aunque el valor también aparezca en allowed_parameters."},
+      {"id": "required-missing", "label": "Falta el parámetro obligatorio", "payload": {"plaintext": "bHVtZW4tcmFyLWFwcHJvdmVk"}, "expected": false, "reason": "Falta key_version."},
+      {"id": "outside-allow", "label": "Mensaje fuera de la lista", "payload": {"plaintext": "bHVtZW4tcmFyLW90aGVy", "key_version": "1"}, "expected": false, "reason": "plaintext no coincide con ninguno de los valores permitidos."}
+    ]
+  },
+  {
+    "id": "transform",
+    "title": "Exigir la transformación elegida",
+    "operation": "write",
+    "path": "transform/encode/lumen-dni",
+    "description": "La ruta tiene una única transformación configurada. El RAR exige indicar transformation explícitamente, aunque el motor pueda deducirla.",
+    "parameters": {"required_parameters": ["transformation"]},
+    "cases": [
+      {"id": "explicit", "label": "Transformación explícita", "payload": {"value": "lumen-rar-synthetic-document", "transformation": "lumen-dni"}, "expected": true, "reason": "transformation está presente."},
+      {"id": "implicit", "label": "Transformación implícita", "payload": {"value": "lumen-rar-synthetic-document"}, "expected": false, "reason": "Falta transformation en el cuerpo de la petición."}
+    ]
+  }
+]

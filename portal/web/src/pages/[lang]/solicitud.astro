@@ -1,0 +1,8 @@
+---
+import Portal from "../../layouts/Portal.astro";
+import Wizard from "../../components/applications/Wizard.vue";
+import { langPaths, type Lang } from "../../lib/i18n";
+export const getStaticPaths = langPaths;
+const lang = Astro.params.lang as Lang;
+---
+<Portal lang={lang} actual="Nueva solicitud"><Wizard client:only="vue"/></Portal>

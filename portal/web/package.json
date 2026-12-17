@@ -1,0 +1,20 @@
+{
+  "name": "lumen-web",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@astrojs/vue": "^7.1.6",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "allo-font": "^1.2.2",
+    "astro": "^7.4.14",
+    "dompurify": "^3.5.0",
+    "marked": "^18.4.0",
+    "vue": "^3.5.46"
+  }
+}

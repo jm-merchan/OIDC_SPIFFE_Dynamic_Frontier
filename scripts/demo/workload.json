@@ -1,0 +1,56 @@
+{
+  "templateId": "998",
+  "applicationState": true,
+  "signonState": true,
+  "visibleOnLaunchpad": false,
+  "approvalRequired": false,
+  "identitySources": [],
+  "provisioningMode": "",
+  "providers": {
+    "sso": {
+      "userOptions": "oidc"
+    },
+    "saml": {
+      "properties": {
+        "companyName": "Vault Agentic Serie"
+      },
+      "justInTimeProvisioning": "false"
+    },
+    "oidc": {
+      "applicationUrl": "http://localhost:28088",
+      "restrictScopes": "true",
+      "scopes": [
+        {
+          "name": "openid"
+        }
+      ],
+      "token": {
+        "accessTokenType": "jwt",
+        "attributeMappings": []
+      },
+      "properties": {
+        "grantTypes": {
+          "clientCredentials": "true",
+          "authorizationCode": "false",
+          "implicit": "false",
+          "ropc": "false"
+        },
+        "idTokenSigningAlg": "RS256",
+        "accessTokenExpiry": 300,
+        "generateRefreshToken": "false",
+        "doNotGenerateClientSecret": "false",
+        "additionalConfig": {
+          "clientAuthMethod": "client_secret_basic",
+          "oidcv3": true,
+          "restrictAuthDetailTypes": true,
+          "ignoreUnknownAuthDetailTypes": false,
+          "authDetailTypes": [
+            {
+              "type": "vault:path_access"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

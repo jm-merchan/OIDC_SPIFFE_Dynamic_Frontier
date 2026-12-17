@@ -1,0 +1,97 @@
+/* Floating live call flow. Ported from static/live_call_flow.css to the tokens. */
+/* Live flow is deliberately independent of the full trace workbench. */
+.lcf{position:fixed;right:max(18px,env(safe-area-inset-right));z-index:1500;display:flex;flex-direction:column;align-items:flex-end;gap:8px;color:var(--c-text);font-family:inherit;max-width:calc(100vw - 32px)}
+.lcf-chip{display:flex;align-items:center;gap:10px;min-height:44px;max-width:100%;padding:10px 15px;border: 1px solid transparent;border-radius:30px;background:var(--c-surface);box-shadow:none;color:var(--c-text);font:inherit;font-size:var(--type-scale-xs);cursor:pointer}
+.lcf-chip-meta{color:var(--c-text-2);font-size:var(--type-scale-xs);white-space:nowrap}
+.lcf-dot{width:7px;height:7px;border-radius:50%;background:var(--color-accent-strong);flex-shrink:0}
+.lcf-dot-error{background:var(--color-danger)}
+.lcf-dot.lcf-running{animation:lcf-pulse 1.4s ease-in-out infinite}
+.lcf-chevron{font-size:var(--type-scale-sm);transition:transform .2s}
+.lcf-chevron-open{transform:rotate(180deg)}
+.lcf-panel{width:min(590px,calc(100vw - 36px));max-width:calc(100vw - 36px);max-height:60dvh;display:flex;flex-direction:column;overflow:hidden;border:1px solid transparent;border-radius:18px;background:var(--c-surface);box-shadow:none;transform-origin:bottom right}
+.lcf-body{display:flex;flex:auto;min-height:0;flex-direction:column;overflow:auto;overscroll-behavior:contain}
+.lcf-heading{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--space-3);padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--c-border);flex:none}
+.lcf-meta{display:flex;align-items:center;flex-wrap:wrap;gap:0 var(--space-2);color:var(--c-text-2);font-size:var(--type-scale-xs);line-height:1.35}
+.lcf-eyebrow{font-size:var(--type-scale-xs);letter-spacing:1.5px;color:var(--c-text-2);line-height:1.5}
+.lcf-heading h2{font-size:var(--type-scale-lg);font-weight:var(--type-weight-display);font-variation-settings:"ROND" var(--roundness-display);line-height:1.2;margin:0 0 3px}
+.lcf-status{font-size:var(--type-scale-xs);color:var(--c-text-2);text-align:right}
+.lcf-status.lcf-running{color:var(--c-text);background:color-mix(in srgb,var(--color-accent) 16%,var(--c-surface));border-radius:20px;padding:5px 8px}
+.lcf-scroll{flex:1 1 auto;overflow:auto;overscroll-behavior:contain;min-height:9.5rem;min-width:0;scrollbar-width:thin}
+.lcf-sequence{position:relative;min-width:100%;padding-bottom:10px}
+.lcf-actors{position:sticky;top:0;z-index:2;display:flex;padding:12px 0;background:var(--c-surface);border-bottom:1px solid var(--c-border)}
+/* Actor headings are pills, as in the trace and in the architecture flow. */
+.lcf-actor{flex:1;display:flex;justify-content:center;min-width:0}
+.lcf-actor>span{display:inline-flex;align-items:center;justify-content:center;gap:8px;max-width:100%;padding:6px 12px;line-height:1.2;border-radius:var(--radius-pill);background:var(--c-bg);font-size:var(--type-scale-xs);white-space:nowrap}
+.lcf-actor img{object-fit:contain}
+.lcf-lines{position:absolute;inset:52px 0 0;pointer-events:none}
+.lcf-lines i{position:absolute;top:0;bottom:0;border-left:1px dashed var(--c-border)}
+.lcf-call{position:relative;height:70px;color:var(--c-text)}
+.lcf-call svg{display:block;width:100%;height:70px;overflow:visible}
+.lcf-call path{stroke:currentColor;stroke-width:1.25;fill:none}
+.lcf-call circle{fill:currentColor}
+.lcf-call text{font-family:inherit;stroke:none;fill:var(--c-text);font-size:12px}
+.lcf-call .lcf-result{fill:var(--c-text-2);font-size:11px;font-family:var(--font-mono),ui-monospace,monospace}
+.lcf-active{background:color-mix(in srgb,var(--color-accent) 22%,transparent)}
+.lcf-error{color:var(--color-danger)}
+.lcf-error .lcf-result{fill:var(--color-danger)}
+.lcf-call:is([data-http="200"],[data-http="403"]) .lcf-result{fill:var(--http-ink)}
+.lcf-call:is([data-http="200"],[data-http="403"]) .lcf-return,.lcf-call[data-http="403"]{color:var(--http-mark)}
+.lcf-return{animation:lcf-return .25s ease-out}
+.lcf-call-enter-active{transition:opacity .25s ease,transform .25s ease}
+.lcf-call-enter-from{opacity:0;transform:translateY(5px)}
+.lcf-empty{padding:18px;font-size:var(--type-scale-xs);line-height:1.65;color:var(--c-text-2);margin:0;position:relative}
+.lcf-empty p{margin:0 0 12px}
+.lcf a{color:var(--c-text);text-underline-offset:4px;font-size:var(--type-scale-xs)}
+.lcf a.lcf-open-trace{color:var(--c-bg);min-height:44px;font-size:var(--type-scale-sm);white-space:nowrap;line-height:1.2}
+.lcf :is(button,a,[tabindex]):focus-visible{outline:2px solid var(--color-accent-strong);outline-offset:3px}
+.lcf-scroll:focus-visible{outline-offset:-3px}
+.lcf-panel-enter-active,.lcf-panel-leave-active{transition:opacity .18s,transform .18s}
+.lcf-panel-enter-from,.lcf-panel-leave-to{opacity:0;transform:translateY(8px) scale(.98)}
+@keyframes lcf-pulse{50%{opacity:.4}
+}
+@keyframes lcf-return{from{opacity:0}
+to{opacity:1}
+}
+@media(max-width:520px){.lcf{right:16px}
+.lcf-chip{gap:7px;padding:10px 12px;font-size:var(--type-scale-xs)}
+.lcf-chip-meta{font-size:var(--type-scale-xs)}
+.lcf-heading{padding:12px 14px}
+.lcf-heading h2{font-size:var(--type-scale-lg)}
+}
+@media(prefers-reduced-motion:reduce){.lcf *{animation:none!important;transition:none!important}
+}
+
+/* Arrows are traced as each call starts; the dashed return appears when it completes. */
+.lcf-call .lcf-outbound{stroke-dasharray:1;stroke-dashoffset:0;animation:dg-draw 380ms var(--motion-ease) both}
+.lcf-call{border-radius:var(--radius-sm)}
+.lcf-actor{font-weight:var(--type-weight-ui)}
+.lcf-chip,.lcf-panel{box-shadow:0 6px 28px color-mix(in srgb,var(--c-text) 10%,transparent)}
+/* Adjustable: a handle on the corner the panel grows towards. The size is remembered (lib/liveCallFlow.js). */
+.lcf-panel{position:relative;container-type:inline-size}
+.lcf-resize{width:44px;height:44px;display:grid;place-items:center;padding:0;border:0;border-radius:var(--radius-md);background:var(--c-surface-2);color:var(--c-text);cursor:nwse-resize;touch-action:none;user-select:none}
+.lcf-resize:hover,.lcf-resize:focus-visible{background:color-mix(in srgb,var(--color-accent) 20%,var(--c-surface))}
+.lcf-actors{gap:0;padding:10px 0}
+.lcf-actor{padding-inline:4px}
+.lcf-actor>span{overflow:hidden;text-overflow:ellipsis}
+button.lcf-call{display:block;width:100%;margin:0;padding:0;border:0;background-color:transparent;text-align:left;cursor:pointer}
+button.lcf-call.lcf-picked{background:var(--c-surface-2)}
+.lcf-scroll button.lcf-call:focus-visible{outline-offset:-3px}
+.lcf-layers{display:grid;grid-template-columns:clamp(5rem,24cqw,8.25rem) minmax(0,1fr);gap:var(--space-3);align-items:center;padding:var(--space-3) var(--space-4);border-top:1px solid var(--c-border);flex-shrink:0}
+.lcf-layers-copy{display:grid;justify-items:start;gap:var(--space-1);min-width:0}
+.lcf-layers-copy strong{font-size:var(--type-scale-xs);font-weight:var(--type-weight-ui);overflow-wrap:anywhere}
+.lcf-layer-mode{font-size:var(--type-scale-xs);color:var(--c-text-2);line-height:1.35}
+.lcf-verdict{font-size:var(--type-scale-xs);font-weight:var(--type-weight-ui)}
+.lcf-layer-chips{display:flex;flex-wrap:wrap;gap:var(--space-1)}
+.lcf-layer-chip{display:inline-flex;align-items:center;gap:.35em;font-size:var(--type-scale-xs);padding:.1em .55em;border-radius:var(--radius-pill);border:1px solid var(--layer)}
+.lcf-layer-chip::before{content:"";width:.55em;height:.55em;border-radius:50%;background:var(--layer)}
+.lcf-layer-chip:is(.is-unused,.is-unknown){color:var(--c-text-2);border-color:var(--c-text-2);border-style:dashed}
+.lcf-layer-chip:is(.is-unused,.is-unknown)::before{background:transparent;box-shadow:inset 0 0 0 1px var(--c-text-3)}
+.lcf-visually-hidden{position:absolute;height:1px;width:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@container (max-width:380px){
+  .lcf-status{text-align:left}
+  .lcf-layers{gap:var(--space-2);padding:var(--space-2) var(--space-3)}
+}
+@container (max-width:380px){
+  .lcf-heading{gap:var(--space-2);padding:var(--space-2)}
+  .lcf a.lcf-open-trace{padding-inline:var(--space-3)}
+}

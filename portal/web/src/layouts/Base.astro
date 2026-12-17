@@ -1,0 +1,30 @@
+---
+// HTML shell of every page. The build writes one copy per language; Python picks which to serve.
+import "../styles/global.css";
+import { translator, type Lang } from "../lib/i18n";
+
+interface Props { lang: Lang; title?: string }
+const { lang, title } = Astro.props;
+const t = translator(lang);
+const tagline = lang === "en" ? "Lumen · Energy, made clear" : "Lumen · Tu energía, con claridad";
+---
+
+<!doctype html>
+<html lang={lang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="referrer" content="no-referrer" />
+    <!-- The query only defeats the browser's favicon cache when the mark changes; the server ignores it. -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />
+    <title>{title ? `${t(title)} · Lumen` : tagline}</title>
+    <!-- Chosen theme, before painting. A display preference only: never an identity or authorization input. -->
+    <script is:inline>
+      try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}
+    </script>
+  </head>
+  <body>
+    <slot />
+  </body>
+</html>

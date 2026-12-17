@@ -1,0 +1,26 @@
+---
+import { translator, type Lang } from "../lib/i18n";
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const t = translator(lang);
+const page = Astro.url.pathname.split("/").pop()?.replace(/\.html$/, "");
+const current = !page || page === "chat" ? "/" : "/" + page;
+---
+<nav class="lang-switch" aria-label={t("Idioma")}>
+  {(["en", "es"] as const).map(language =>
+    <a href={"/language/" + language + "?next=" + encodeURIComponent(current)} data-lang={language}
+       lang={language} aria-label={language === "en" ? "English" : "Español"}
+       aria-current={lang === language ? "true" : undefined}>{language.toUpperCase()}</a>
+  )}
+</nav>
+<script>
+  for (const link of document.querySelectorAll<HTMLAnchorElement>(".lang-switch a")) {
+    const update = () => {
+      const next = location.pathname + location.search + location.hash;
+      link.href = "/language/" + link.dataset.lang + "?next=" + encodeURIComponent(next);
+    };
+    update();
+    link.addEventListener("pointerdown", update);
+    link.addEventListener("click", update);
+  }
+</script>
