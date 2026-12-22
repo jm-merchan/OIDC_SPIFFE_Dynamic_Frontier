@@ -15,6 +15,7 @@ import requests
 from . import trazas
 from . import idioma
 from .idioma import t
+from .modelos import MODELO_OPENAI, opciones_openai
 from .permisos import Delegacion, nombre_agente
 
 os.environ["LANGSMITH_TRACING"] = "false"
@@ -143,7 +144,7 @@ from langchain_openai import ChatOpenAI
 from pydantic import BaseModel
 from typing import Literal
 
-nombre_modelo = os.environ.get("SERIE_OPENAI_MODEL", "gpt-4.1-mini")
+nombre_modelo = os.getenv("SERIE_OPENAI_MODEL") or MODELO_OPENAI
 clave = os.environ.get("OPENAI_API_KEY")
 if not clave:
     clave = json.loads((serie / "openai-serie.json").read_text())["api_key"]
@@ -159,7 +160,8 @@ class ClienteModelo(httpx.Client):
 
 transporte = ClienteModelo(trust_env=False)
 modelo = ChatOpenAI(model=nombre_modelo, api_key=clave, base_url="https://api.openai.com/v1",
-                    use_responses_api=False, http_client=transporte, max_completion_tokens=420, timeout=40, max_retries=1)
+                    use_responses_api=False, http_client=transporte, max_completion_tokens=420, timeout=40, max_retries=1,
+                    **opciones_openai(nombre_modelo))
 del clave
 excluidas = {"ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep", "execute", "task", "write_todos"}
 register_harness_profile("openai:" + nombre_modelo, HarnessProfile(excluded_tools=frozenset(excluidas)))

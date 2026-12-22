@@ -31,7 +31,7 @@ BLOCKS = {"database-read":["database/creds/chatbot-readonly","database/creds/cha
           "database-write":["database/creds/chatbot-readwrite","database/creds/serie-aprobacion"],
           "decrypt":["transit/decrypt/lumen-applications","transform/decode/lumen-dni","transform/decode/lumen-iban"]}
 INACTIVE = "# Serie: bloqueo inactivo."
-MANAGED = """tracing-reader.json frontier-origin frontier.json kubeconfig vault.ca vault.key cluster-keys.json status.json db-inicial kmip-ca.pem kmip-cert.pem kmip-key.pem
+MANAGED = """tracing-reader.json frontier-origin frontier.json llm-operadores.json kubeconfig vault.ca vault.key cluster-keys.json status.json db-inicial kmip-ca.pem kmip-cert.pem kmip-key.pem
 kmip-client.json okvclient.ora verify-registry serie-lab tareas laboratorio.json laboratorio-inspector.json portal-clientes.json
 portal-inspector.json registro-operador.json agentes-tarea.json ciba.json rar-perfiles.json laboratorio.lock laboratorio-pendiente.json
 registro-pendiente.json auditoria portal-runtime portal-web venv venv-agente minikube forward-23306.pid forward-28443.pid

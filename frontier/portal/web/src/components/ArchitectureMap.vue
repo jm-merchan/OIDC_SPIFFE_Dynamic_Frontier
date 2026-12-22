@@ -38,7 +38,7 @@ const title = computed(() => selected.value === "obo" ? operations[operation.val
   : selected.value === "llm" ? preview.value.label + " · " + preview.value.method : "Claves de los tablespaces InnoDB");
 const caption = computed(() => selected.value === "obo"
   ? "Vault comprueba los permisos de la persona, el techo del agente registrado y las rutas del RAR."
-  : selected.value === "llm" ? "El clasificador usa su propia identidad. Solo las consultas admitidas pasan al agente. LangSmith recibe los metadatos del turno."
+  : selected.value === "llm" ? "El clasificador usa su propia identidad. Solo las consultas admitidas pasan al agente. Si está configurado, LangSmith recibe la pregunta, la respuesta final y los metadatos del turno."
   : "InnoDB cifra las tablas. El llavero accede a KMIP cuando necesita material criptográfico.");
 </script>
 
@@ -71,7 +71,7 @@ const caption = computed(() => selected.value === "obo"
             <ServiceIcon :service="r.id.split('-')[0]" :size="21"/>{{ r.label }} · {{ r.method.split(" · ")[0] }}
           </button>
         </div>
-        <p v-if="selected === 'llm' && models && !models[preview.id]" class="small muted" role="status">{{ t("Solo vista previa. Falta configurar esta ruta. El chat conserva el proveedor activo.") }}</p>
+        <p v-if="selected === 'llm' && models && !models[preview.id]" class="small muted" role="status">{{ t("Solo vista previa. Falta configurar esta ruta. El chat conserva el LLM Provider activo.") }}</p>
         <ArchitectureDiagram id="identity-projection" v-model:view="view" :graph="graph" :title="t(title)"
                              :caption="t(caption)" :scenario="selected === 'obo' ? operation : selected + preview.id"/>
         <a v-if="selected === 'obo'" class="small" href="#quien-interviene">{{ t('Ver quién interviene en Vault y qué políticas se aplican') }}</a>

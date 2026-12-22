@@ -61,6 +61,40 @@ export function delegated(operation: Operation): Diagram {
   return graph;
 }
 
+export function revocation(route: {id:string; label:string; method:string}, revoke: boolean): Diagram {
+  const [provider, mode] = route.id.split("-");
+  const role = "serie-llm-" + provider;
+  const lease = provider === "xai";
+  const path = lease ? "GET xai/creds/lumen" : mode === "oidc" ? "GET identity/oidc/token/" + role : "POST spiffe/role/" + role + "/mintjwt";
+  const g: Diagram = { nodes: [
+    node("operator", "Operador del portal", "AppRole", 145, 75),
+    node("vault", "Vault Enterprise", "Agent Registry · serie", 490, 75),
+    node("verify", "IBM Verify", "Client credentials", 145, 250),
+    node("lumen", "Lumen", role, 490, 250),
+    node(provider, route.label, route.method, 840, 250),
+  ], messages: [], wires: [] };
+  function step(connection: string, from: string, to: string, text: string, detail = "") {
+    g.messages.push({ connection, from, to, text: t(text), detail, reply: false });
+  }
+  step("admin","operator","vault","Autenticar al operador","POST auth/serie-llm-lab/login");
+  step("grant","lumen","verify","Solicitar el JWT del agente","client_credentials · authorization_details");
+  step("mint","lumen","vault","Solicitar la credencial",path);
+  if (!lease) step("llm","lumen",provider,"Intercambiar la identidad por un token de acceso",route.method);
+  step("llm","lumen",provider,"Turno 1","Luz Noche");
+  if (revoke) step("admin","operator","vault","Revocar el token OAuth","POST auth/token/revoke-oauth");
+  else step("admin","operator","vault","Desregistrar el agente","DELETE agent-registry/registration/display-name/" + role);
+  step("mint","lumen","vault","Nueva emisión con el mismo JWT",path);
+  if (lease) step("admin","operator","vault","Consultar el lease original","POST sys/leases/lookup");
+  step("llm","lumen",provider,"Turno 2 con la misma credencial",t("¿Qué tarifa elegí?"));
+  if (!revoke) step("admin","operator","vault","Restaurar el registro","POST agent-registry/register");
+  if (lease) step("admin","operator","vault","Limpiar el lease de la prueba","POST sys/leases/revoke");
+  addWire(g,"admin",[[230,75],[405,75]],revoke ? "revoke-oauth" : "Agent Registry",[318,56],[318,75]);
+  addWire(g,"grant",[[405,250],[230,250]],"OAuth 2.0",[318,231],[318,250]);
+  addWire(g,"mint",[[490,203],[490,122]],"JWT · RAR",[474,166],[490,161],"end");
+  addWire(g,"llm",[[575,250],[755,250]],lease ? t("Clave dinámica") : t("Bearer temporal"),[665,231],[665,250]);
+  return g;
+}
+
 export function inference(route: {id:string; label:string; method:string}): Diagram {
   const [provider, mode] = route.id.split("-");
   const lease = provider === "xai";
@@ -98,7 +132,7 @@ export function inference(route: {id:string; label:string; method:string}): Diag
   identity(false);
   step("llm","lumen",provider,"Para una consulta admitida, habilitar las herramientas de ese turno");
   step("llm",provider,"lumen","Devolver la respuesta de ayuda o la llamada a la herramienta",true);
-  step("trace","lumen","langsmith","Exportar fases, identificadores y tiempos sin contenido");
+  step("trace","lumen","langsmith","Exportar la pregunta, la respuesta final y los tiempos del turno");
   addWire(graph,"trace",[[363,204],[363,147],[110,147],[110,122]],"Trace ID",[230,132],[230,147]);
   addWire(graph,"request",[[195,251],[347,251]],t("Pregunta"),[271,233],[271,251]);
   addWire(graph,"grant",[[432,204],[432,122]],"JWT · RAR",[416,168],[432,163],"end");

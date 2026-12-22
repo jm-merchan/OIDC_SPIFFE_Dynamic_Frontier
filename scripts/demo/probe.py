@@ -88,10 +88,12 @@ def run(inference):
     for path in ["transit/keys/lumen-applications","transform/role/lumen-dni","transform/role/lumen-iban"]:
         require(bool(admin("GET",path)["data"]),path)
     if inference and "model" in http.get("http://127.0.0.1:28088/health",timeout=3).json():
+        from portal.modelos import opciones_openai
         model=http.get("http://127.0.0.1:28088/health",timeout=3).json()["model"]
         r=http.post("https://api.openai.com/v1/chat/completions",
                     headers={"Authorization":"Bearer "+cfg("openai-serie.json")["api_key"]},
-                    json={"model":model,"messages":[{"role":"user","content":"Responde OK."}],"max_completion_tokens":12},timeout=35)
+                    json={"model":model,"messages":[{"role":"user","content":"Responde OK."}],
+                          "max_completion_tokens":12, **opciones_openai(model)},timeout=35)
         require(r.status_code==200 and bool(r.json()["choices"][0]["message"].get("content")),f"OpenAI · HTTP {r.status_code}")
         print("OpenAI · inferencia directa con "+model)
     elif inference:

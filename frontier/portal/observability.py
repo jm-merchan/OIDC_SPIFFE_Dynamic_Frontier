@@ -1,4 +1,4 @@
-"""Private LangSmith runs. Never serialize the HTTP capture or LangChain inputs."""
+"""One redacted question/answer pair per chat turn. Child runs carry metadata only."""
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -47,6 +47,10 @@ def runs(trace, project):
     start = trace.inicio_ms
     end = start + round((trace.fin - trace.inicio)*1000)
     turn = add("Lumen · "+trace.route, "chain", start, end, trace.error, {"decision":trace.decision})
+    if trace.question is not None:
+        turn["inputs"] = {"question": trace.question}
+    if trace.answer is not None:
+        turn["outputs"] = {"answer": trace.answer}
     groups = {}
     for call in trace.llamadas:
         phase = call.get("phase")

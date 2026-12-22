@@ -177,7 +177,7 @@ onBeforeUnmount(() => { window.clearTimeout(auditTimer); controller.abort(); });
         </nav>
         <section v-if="tab === 'messages'" class="value stack llm-messages">
           <h4 class="ui">{{ t('Mensajes del LLM') }}</h4>
-          <p class="small">{{ t('Solo en esta sesión. El contenido queda fuera de LangSmith.') }}</p>
+          <p class="small">{{ t('Los mensajes internos se quedan en esta sesión. El chat envía a LangSmith la pregunta y la respuesta final si la exportación está activa.') }}</p>
           <article v-for="(row, index) in capture.messages" :key="index" :data-role="row.role">
             <h5 class="label">{{ t(roles[row.role] || row.role) }}</h5>
             <pre tabindex="0">{{ row.text }}</pre>

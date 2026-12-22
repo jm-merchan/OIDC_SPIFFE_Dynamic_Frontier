@@ -9,7 +9,7 @@ from pathlib import Path
 from verify_inventory import Verify
 
 AUD = {"openai": "https://api.openai.com/v1", "claude": "https://api.anthropic.com"}
-MODELS = {"openai": "gpt-4.1-mini", "claude": "claude-haiku-5-5", "xai": "grok-4.3"}
+MODELS = {"openai": "gpt-6-luna", "claude": "claude-haiku-5-5", "xai": "grok-4.3"}
 PLUGIN = "vault-plugin-secrets-xai"
 
 
@@ -75,6 +75,66 @@ def inspector(vault, classifier=False):
     current=json.loads(vault("read","-format=json",role))["data"]["token_policies"]
     if set(current)!=set(previous)|{policy}:
         raise ValueError("Revisa las políticas del inspector.")
+
+
+def lab_operators(state, vault, put, cfg):
+    """One AppRole per provider. No access to inference, classifiers or other registrations."""
+    mount = "serie-llm-lab"
+    auth = json.loads(vault("auth", "list", "-format=json"))
+    if mount + "/" not in auth:
+        vault("auth", "enable", "-path=" + mount, "approle")
+    elif auth[mount + "/"]["type"] != "approle":
+        raise ValueError("El montaje del operador no es AppRole")
+    file = state / "llm-operadores.json"
+    previous = json.loads(file.read_text()) if file.exists() else {}
+    credentials = {}
+    for provider in MODELS:
+        name = "serie-llm-" + provider
+        eid = cfg["agents"][provider]["entity_id"]
+        policy = mount + "-" + provider
+        acl = f'''path "agent-registry/registration/display-name/{name}" {{
+  capabilities = ["read","delete"]
+}}
+path "agent-registry/register" {{
+  capabilities = ["create","update"]
+  required_parameters = ["display_name","entity_id","ceiling_policies","no_default_ceiling_policy","optional_authorization_details"]
+  allowed_parameters = {{
+    "display_name" = ["{name}"]
+    "entity_id" = ["{eid}"]
+    "ceiling_policies" = ["{name}"]
+    "no_default_ceiling_policy" = [true]
+    "optional_authorization_details" = [false]
+  }}
+}}
+path "auth/token/revoke-oauth" {{
+  capabilities = ["update"]
+  required_parameters = ["issuer","unique_id","exp"]
+  allowed_parameters = {{ "issuer" = ["{cfg["tenant"]}/oauth2"], "unique_id" = [], "exp" = [] }}
+}}
+'''
+        if provider == "xai":
+            acl += '''path "sys/leases/lookup" {
+  capabilities = ["update"]
+  required_parameters = ["lease_id"]
+  allowed_parameters = { "lease_id" = ["xai/creds/lumen/*"] }
+}
+path "sys/leases/revoke" {
+  capabilities = ["update"]
+  required_parameters = ["lease_id","sync"]
+  allowed_parameters = { "lease_id" = ["xai/creds/lumen/*"], "sync" = [true] }
+}
+'''
+        vault("policy", "write", policy, "-", data=acl)
+        role = "auth/" + mount + "/role/" + provider
+        vault("write", role, "-", data=json.dumps(dict(token_policies=[policy], token_no_default_policy=True,
+                                                      token_ttl="3m", token_max_ttl="3m", token_num_uses=32)))
+        rid = vault("read", "-field=role_id", role + "/role-id").strip()
+        if previous.get(provider, {}).get("role_id") == rid:
+            credentials[provider] = previous[provider]
+        else:
+            secret = vault("write", "-force", "-field=secret_id", role + "/secret-id").strip()
+            credentials[provider] = dict(role_id=rid, secret_id=secret)
+    put(file, credentials)
 
 
 def provision(state, vault, kube, put):
@@ -211,5 +271,6 @@ path "spiffe/role/{name}/mintjwt" {{
             print(key, route, issuer, sub, aud, "·", "IDs configurados" if all(mapping.values()) else "pendiente de IDs externos")
     inspector(vault)
     inspector(vault, classifier=True)
+    lab_operators(state, vault, put, cfg)
     (state/"frontier-origin").write_text(origin)
     put(state/"frontier.json", cfg)

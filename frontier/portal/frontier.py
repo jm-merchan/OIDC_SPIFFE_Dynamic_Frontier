@@ -3,8 +3,10 @@ import json
 import time
 import re
 import hashlib
+import ssl
 from contextlib import contextmanager
 from contextvars import ContextVar
+from threading import RLock
 
 import httpx
 import httpx2
@@ -13,6 +15,7 @@ from langchain_anthropic import ChatAnthropic
 from langchain_openai import ChatOpenAI
 
 from . import trazas, evidencia
+from .modelos import opciones_openai
 
 DEFAULT = "openai-oidc"
 ROUTES = ("openai-oidc", "openai-spiffe", "claude-oidc", "claude-spiffe", "xai-dynamic")
@@ -22,6 +25,7 @@ phase = ContextVar("phase", default="Inferencia del agente")
 # Un turno puede encadenar varias llamadas de hasta 40 s. Con menos margen se emite otra credencial.
 REUSE_MARGIN = 120
 _cache = {}
+issuance_locks = {provider: RLock() for provider in HOSTS}
 
 
 def digest(value):
@@ -33,7 +37,7 @@ def request_id(response):
     return value if re.fullmatch(r"(?:req[_-])?[a-zA-Z0-9_-]{8,100}", value) else None
 
 
-def call(client, target, label, method, url, *, spec=None, workload=None, grant_rar=None, **kwargs):
+def call(client, target, label, method, url, *, spec=None, workload=None, grant_rar=None, probe=False, **kwargs):
     # Correlate issuance with Vault audit events without retaining credential bodies.
     issuance = target == "vault" and "X-Vault-Token" in kwargs.get("headers", {})
     meta = dict(namespace="serie", vault_path=url.removeprefix(VAULT)) if issuance else {}
@@ -44,6 +48,8 @@ def call(client, target, label, method, url, *, spec=None, workload=None, grant_
     kind = ("RAR" if target=="verify" else "Emisión" if issuance else
             "JWKS" if target=="vault" else "Canje")
     meta["step_kind"] = kind
+    if probe:
+        meta["observing"] = True
     with trazas.paso(target, label, method + " " + httpx.URL(url).path, **meta) as step:
         headers = {**kwargs.pop("headers", {}), **step["headers"]}
         try:
@@ -56,6 +62,17 @@ def call(client, target, label, method, url, *, spec=None, workload=None, grant_
             step["http"] = response.status_code
             if "step_id" in step:
                 step["captura"] = evidencia.captura_llm(target, response.request, response, spec)
+            if probe and response.status_code in (400, 401, 403):
+                errors = response.json().get("errors", [])
+                if any("require the entity to have an agent registration" in e for e in errors):
+                    step["identity"] = {"reason": "registration_required", "registry_state": "registro-baja",
+                                        "condition": "Vault exige que la entidad esté registrada como agente."}
+                    if "captura" in step:
+                        step["captura"]["http"]["response"]["body"] = {"errors": [
+                            "OAuth credentials require the entity to have an agent registration …"]}
+                elif response.status_code == 400:
+                    response.raise_for_status()
+                return {}
             response.raise_for_status()
             body = response.json()
             identity = step["identity"] = {}
@@ -82,7 +99,17 @@ def call(client, target, label, method, url, *, spec=None, workload=None, grant_
             raise RuntimeError(label + " · " + str(step["http"] or "conexión")) from None
 
 
-def issue(state, route, net, vault, *, inspect_only=False):
+def mint(vault, route, spec, name, grant, rar, *, probe=False):
+    write = route.endswith("-spiffe")
+    path = spec["path"]
+    with issuance_locks[route.split("-")[0]]:
+        return call(vault, "vault", route + " · " + path, "POST" if write else "GET",
+                    VAULT + path, spec=spec, workload=name, probe=probe, grant_rar=rar,
+                    headers={"X-Vault-Namespace": "serie", "X-Vault-Token": grant},
+                    **({"json": {"audience": spec["aud"]}} if write else {}))
+
+
+def issue(state, route, net, vault, *, inspect_only=False, experiment=None):
     if route not in ROUTES:
         raise ValueError("Ruta de inferencia desconocida.")
     provider, mode = route.split("-")
@@ -122,11 +149,10 @@ def issue(state, route, net, vault, *, inspect_only=False):
             or claims.get("actor-token") or claims.get("exp", 0) <= time.time() + 30
             or claims.get("authorization_details") != rar):
         raise RuntimeError("Verify devolvió un permiso de inferencia inesperado.")
-    headers = {"X-Vault-Namespace": "serie", "X-Vault-Token": grant}
     started = time.time()
-    result = call(vault, "vault", route + " · " + path, "POST" if write else "GET",
-                  VAULT + path, spec=spec, headers=headers, workload=name,
-                  grant_rar=claims["authorization_details"], **({"json": {"audience": spec["aud"]}} if write else {}))
+    result = mint(vault, route, spec, name, grant, rar)
+    if experiment is not None:
+        experiment.issued(grant, claims, result)
     if provider == "xai":
         if trace and trazas.stage.get():
             trace.context.update({k:v for k,v in trace.llamadas[-1].items() if k in ("api_key_id","ttl","lease_hash")})
@@ -206,7 +232,7 @@ def credential(state, route, net, vault):
 def inspect_identity(state, route):
     """Emit a credential and return only public metadata for the notebooks."""
     with httpx.Client(trust_env=False, timeout=25) as net, httpx.Client(
-            trust_env=False, timeout=15, verify=str(state / "vault.ca")) as vault:
+            trust_env=False, timeout=15, verify=ssl.create_default_context(cafile=state / "vault.ca")) as vault:
         return issue(state, route, net, vault, inspect_only=True)
 
 
@@ -222,7 +248,8 @@ class Inference:
         request.headers.pop("x-api-key", None)
         request.headers["authorization"] = "Bearer " + self.bearer
         kwargs["follow_redirects"] = False
-        with trazas.paso(self.provider, phase.get() + " · " + self.route, "POST " + path, step_kind="Inferencia", token_hash=digest(self.bearer)) as step:
+        with trazas.paso(self.provider, phase.get() + " · " + self.route, "POST " + path, step_kind="Inferencia",
+                         token_hash=digest(self.bearer), **({"observing": True} if getattr(self, "experiment", False) else {})) as step:
             try:
                 response = super().send(request, **kwargs)
                 trazas.recibir(step, response)
@@ -230,6 +257,15 @@ class Inference:
                     # El proveedor puede haberla revocado. La siguiente pregunta emitirá otra.
                     _cache.pop(self.cache_key, None)
                 identity = step["identity"] = dict(provider_request_id=request_id(response))
+                if self.provider == "xai" and response.status_code == 400 and response.is_stream_consumed:
+                    # xAI may include a key fragment in its error. Keep only the recognised reason.
+                    try:
+                        if str(response.json().get("error", "")).lower().startswith("incorrect api key provided"):
+                            identity["reason"] = "invalid_api_key"
+                            if "captura" in step:
+                                step["captura"]["http"]["response"]["body"] = {"error": "Incorrect API key provided …"}
+                    except (ValueError, AttributeError):
+                        pass
                 if response.is_stream_consumed and response.is_success:
                     try:
                         usage = response.json().get("usage") or {}
@@ -263,15 +299,19 @@ class Messages(Inference, httpx2.Client):
 
 
 @contextmanager
-def model_for(state, route, *, transport=None, messages_transport=None, observe=None, reuse=False):
+def model_for(state, route, *, transport=None, messages_transport=None, observe=None, reuse=False, experiment=None):
     if route not in ROUTES:
         raise ValueError("Ruta de inferencia desconocida.")
     client_type = Messages if route.startswith("claude-") else Completions
     with httpx.Client(trust_env=False, timeout=25, transport=transport) as net, \
-         httpx.Client(trust_env=False, timeout=15, verify=str(state / "vault.ca"), transport=transport) as vault, \
+         httpx.Client(trust_env=False, timeout=15, verify=ssl.create_default_context(cafile=state / "vault.ca"), transport=transport) as vault, \
          client_type(trust_env=False, transport=messages_transport if client_type is Messages else transport) as client:
         # Las pruebas y los notebooks emiten siempre. Solo el chat reutiliza.
-        key, grant = credential(state, route, net, vault) if reuse else (None, issue(state, route, net, vault))
+        if experiment is not None:
+            client.experiment = True
+            key, grant = None, issue(state, route, net, vault, experiment=experiment)
+        else:
+            key, grant = credential(state, route, net, vault) if reuse else (None, issue(state, route, net, vault))
         name, token, expires = grant
         if not isinstance(token, str) or not token or expires <= time.time() + 30:
             raise RuntimeError("Credencial de inferencia inválida.")
@@ -286,6 +326,8 @@ def model_for(state, route, *, transport=None, messages_transport=None, observe=
                 yield ChatAnthropic(**params, max_tokens=1024)
             else:
                 params["base_url"] += "/v1"
+                if client.provider == "openai":
+                    params.update(opciones_openai(name))
                 yield ChatOpenAI(**params, use_responses_api=False, max_completion_tokens=1024)
         finally:
             client.bearer = ""

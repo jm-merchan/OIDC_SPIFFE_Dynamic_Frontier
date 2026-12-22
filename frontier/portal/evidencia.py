@@ -28,6 +28,8 @@ RUTAS = {
     "transform/decode/lumen-dni", "transform/decode/lumen-iban",
     "database/creds/serie-aprobacion", "transit/encrypt/serie-lab", "kv/data/permitido", "kv/data/restringido",
     "auth/token/revoke-oauth", "identity/entity/name/serie-lab-agente",
+    "auth/serie-llm-lab/login", "agent-registry/registration/display-name/serie-llm-openai",
+    "agent-registry/registration/display-name/serie-llm-claude", "agent-registry/registration/display-name/serie-llm-xai",
     "auth/serie-lab-operador/login", "identity/entity-alias",
     "agent-registry/register", "agent-registry/registration/display-name/serie-lab-agente",
     "sys/policies/acl/serie-lab-agente",
@@ -306,6 +308,26 @@ _PRIVATE = re.compile(
 )
 
 
+def texto_eval(text, subject, token):
+    """Redact chat text before it is attached to a root run. Never serialize the session."""
+    for value in (token, subject):
+        if value:
+            text = text.replace(value, OCULTO)
+    text = _PRIVATE.sub(OCULTO, text)
+    return _EVAL_PRIVATE.sub(OCULTO, text)
+
+
+_EVAL_PRIVATE = re.compile(
+    r"(?i)\b(?:alice|bob)\b|ES[•*]{2}(?: [•*]{4}){3} \d{4}|[•*]{6}\d{2}[A-Z]"
+    r"|\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b"
+    r"|\b(?:lsv2_|ls__|lsk_|hvr\.|hvb\.|hvs\.|sk-|xai-|sess-)[\w./+=-]+"
+    r"|\b(?:basic|bearer)\s+\S+"
+    r"""|(?:contraseña|password|token|secret|api[ _-]?key|clave|cookie)["']?\s*[:=]\s*["']?[^\s,}]+"""
+    r"|(?<!\w)(?:\+34[ -]?)?[6789](?:[ -]?\d){8}(?!\w)"
+    r"|[A-Za-z0-9_=-]{32,}"
+)
+
+
 def mensajes_llm(request, response, bearer):
     """Solo para la evidencia privada del paso. Nunca incluir bloques de razonamiento."""
     sent = cuerpo_buffer(request, True)
@@ -400,12 +422,16 @@ def datos_vault(datos, ruta, lab, tokens, lugar, cifrado_sintetico=False, nivel=
             formato = rf"(?:{error}|[1-9] errors? occurred:(?:\s*\*\s*{error}){{1,4}})\s*"
             salida[k] = [s if isinstance(s, str) and len(s) <= 240 and re.fullmatch(formato, s, re.I)
                          else OCULTO for s in v[:4]]
-        elif k == "request_id" or (lab and k == "unique_id" and ruta == "auth/token/revoke-oauth"):
+        elif k == "request_id" or (k == "unique_id" and ruta == "auth/token/revoke-oauth"):
             salida[k] = identificador(v)
         elif k in {"lease_duration", "ttl", "version", "key_version", "exp"}:
             salida[k] = entero(v)
         elif k in {"disabled", "renewable", "destroyed", "optional_authorization_details", "no_default_ceiling_policy"} and type(v) is bool:
             salida[k] = v
+        elif k == "display_name" and v in ("serie-llm-openai", "serie-llm-claude", "serie-llm-xai"):
+            salida[k] = v
+        elif k == "lease_id" and isinstance(v, str) and v.startswith("xai/creds/lumen/"):
+            salida[k] = "sha256:" + huella(v)
         elif lab and k in {"id", "entity_id", "external_id", "canonical_id"}:
             salida[k] = identificador(v)
         elif lab and k in {"name", "display_name"}:
@@ -432,7 +458,7 @@ def datos_vault(datos, ruta, lab, tokens, lugar, cifrado_sintetico=False, nivel=
             salida[k] = [datos_vault(x, ruta, lab, tokens, lugar + "." + k, cifrado_sintetico, nivel + 1) if isinstance(x, dict) else OCULTO for x in v[:8]]
         elif k in {"data", "metadata", "auth"} and isinstance(v, dict) and nivel < 3:
             salida[k] = datos_vault(v, ruta, lab, tokens, lugar + "." + k, cifrado_sintetico, nivel + 1)
-        elif k == "issuer" and lab and ruta in {"auth/token/revoke-oauth", "identity/entity-alias"}:
+        elif k == "issuer" and (ruta == "auth/token/revoke-oauth" or (lab and ruta == "identity/entity-alias")):
             salida[k] = origen_verify(v)
         elif k == "transformation":
             salida[k] = v if v in ("lumen-dni", "lumen-iban") else OCULTO
@@ -500,6 +526,51 @@ def referencia(valor, lugar, tokens):
     return "sha256:" + firma
 
 
+# Error messages can interpolate a key, a tenant, an account or a request ID.
+# Keep diagnostic vocabulary and known scope names, never arbitrary values.
+_ERROR_WORDS = frozenset("""
+a access account action actions active admin administrator all allowed an and any api
+are assigned at authentication authorization authorized available bearer be been billing
+by can cannot check completion configured contact correct could credentials current
+denied developer do does enabled endpoint endpoints ensure error exceeded expired failed file files
+for forbidden from get grant granted has have if in incorrect insufficient invalid is it
+key keys lack lacks limit list listing manage member missing model models must necessary need needed
+no not of on only operation or organization owner permission permissions please project
+provided rate read reader request requested requests required requires resource restricted
+right role roles scope scopes see service set team that the this to token tokens use used
+user using valid verify was with workspace writer you your you're
+acls ability accounts additional authenticate believe call calling configure console dashboard
+enable enough execute how inference into least level log meet method mistake oauth one
+perform performing policy requirement restrictions specify specified support sufficient teams
+these try unauthorized unable unsupported update view viewer within workspaces write
+api.files.read api.file.read api.models.read api.model.read workspace:inference workspace:developer
+org:file_upload user:developer user:file_upload user:managed_agents user:managed_agents:connect
+any_of anyof one_of oneof all_of allof https://console.x.ai https://console.x.ai/ console.x.ai
+invalid_grant invalid_request unauthorized_client access_denied permission_error authentication_error
+""".split())
+
+
+def mensaje_error_llm(body, credential=""):
+    if not isinstance(body, dict):
+        return ""
+    error = body.get("error")
+    text = (error.get("message") if isinstance(error, dict) else
+            body.get("error_description") or body.get("message") or error)
+    if not isinstance(text, str) or not text or len(text) > 2048:
+        return ""
+    if credential:
+        text = text.replace(credential, OCULTO)
+    text = _PRIVATE.sub(OCULTO, text)
+
+    def word(match):
+        value = match.group().strip(".:'\"‘’\x60")
+        return match.group() if value.lower() in _ERROR_WORDS else "…"
+
+    text = re.sub(r"[^\s(),;!?]+", word, " ".join(text.split()))
+    text = re.sub(r"(?:…\s*)+…", "…", text)
+    return text if re.search("[a-z]", text, re.I) else ""
+
+
 def captura_llm(target, request, response, spec):
     """Allowlist the actual requests and responses, including rejected exchanges."""
     tokens = []
@@ -562,6 +633,8 @@ def captura_llm(target, request, response, spec):
                 safe["scope"] = result["scope"]
             if result.get("error") in ("invalid_grant", "invalid_request", "unauthorized_client", "access_denied"):
                 safe["error"] = result["error"]
+            if response.is_error and (message := mensaje_error_llm(result)):
+                safe["message"] = message
             if response.is_success and "access_token" in result:
                 safe["access_token"] = referencia(result["access_token"], "response.body.access_token", tokens)
             reply["body"] = safe or OCULTO

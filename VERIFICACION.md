@@ -49,7 +49,7 @@ Comprobado el mismo día, después de separar el clasificador del agente. `./dem
 | Claude, OIDC y SPIFFE | `GET /v1/files?limit=1` | 403 | 403 |
 | xAI | `GET /v1/models` | 403 | 403 |
 
-`live_evidence.py` hizo dos veces la misma pregunta en cada ruta. La segunda usó las credenciales de la primera, con la misma huella y otro identificador de petición del proveedor. Es una sola medición por ruta e incluye la variación de los modelos.
+`live_evidence.py` hizo dos veces la misma pregunta en cada ruta. La segunda usó las credenciales de la primera, con la misma huella y otro identificador de petición del LLM Provider. Es una sola medición por ruta e incluye la variación de los modelos.
 
 | Ruta | Con emisión | Reutilizando |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ Comprobado el mismo día, después de separar el clasificador del agente. `./dem
 | `claude-spiffe` | 3,0 s | 1,8 s |
 | `xai-dynamic` | 11,3 s | 9,4 s |
 
-La renovación cerca de la caducidad, el descarte tras un rechazo del proveedor y la desactivación con `SERIE_LLM_REUSE=0` se probaron con respuestas simuladas.
+La renovación cerca de la caducidad, el descarte tras un rechazo del LLM Provider y la desactivación con `SERIE_LLM_REUSE=0` se probaron con respuestas simuladas.
 
 ## Repetición selectiva
 

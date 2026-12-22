@@ -26,6 +26,8 @@ class Traza:
         self.route = None
         self.thread = uuid4().hex
         self.export = None
+        self.question = None
+        self.answer = None
         self.decision = "pending"
         self.llamadas = []
         self.capturas = {}
@@ -90,7 +92,7 @@ def paso(destino, titulo, detalle, *, origen="lumen", **evidencia):
     llamada = dict(id=uuid4().hex[:16], source=origen, target=destino, title=titulo, detail=detalle,
                    offset_ms=round(1000 * (inicio - traza.inicio)), duration_ms=None,
                    active=True, state="running", http_status=None, response_recorded=False, **evidencia)
-    if stage.get():
+    if stage.get() and origen != "operator":
         llamada["phase"] = stage.get()
         if stage.get() not in ("agent", "classifier"):
             llamada.update(getattr(traza, "delegated", {}))
@@ -128,6 +130,9 @@ def paso(destino, titulo, detalle, *, origen="lumen", **evidencia):
             if "result_label" in resultado:
                 llamada.update(result_label=resultado["result_label"], state="error" if resultado.get("rejected") else "ok")
             esperado = evidencia.get("expected_http")
+            if evidencia.get("observing") and http in (400, 401, 403):
+                # El ejercicio mide el resultado. Una denegación completa la observación.
+                esperado = http
             traza.error |= fallo or resultado.get("unexpected", False) or (http != esperado if esperado is not None else error and not resultado.get("ausente", False))
 
 

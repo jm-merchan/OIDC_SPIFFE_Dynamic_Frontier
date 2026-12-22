@@ -29,6 +29,12 @@ class Installation(unittest.TestCase):
 
         records["auth/serie-inspector/role/lector"]={"token_policies":["serie-inspector","serie-inspector-ciba"]}
         def vault(*args,namespace="serie",data=None):
+            if args[:2]==("auth","list"):
+                return '{"serie-llm-lab/":{"type":"approle"}}'
+            if args[:2]==("read","-field=role_id"):
+                return args[-1]
+            if args[:3]==("write","-force","-field=secret_id"):
+                return "operator-secret"
             if args[:2]==("policy","list"):
                 return json.dumps(list(policies))
             if args[:2]==("policy","read"):
@@ -75,7 +81,7 @@ class Installation(unittest.TestCase):
                 return apps[path.split("/")[-1]]
 
         with tempfile.TemporaryDirectory() as tmp, patch("provision.Verify") as factory, \
-             patch.dict(os.environ,FRONTIER_DOMAIN="issuer.invalid",XAI_MANAGEMENT_API_KEY="admin-only"), \
+             patch.dict(os.environ,FRONTIER_DOMAIN="issuer.invalid",XAI_MANAGEMENT_API_KEY="admin-only",SERIE_OPENAI_MODEL=""), \
              contextlib.redirect_stdout(io.StringIO()):
             state=Path(tmp)
             client=factory.return_value
@@ -87,6 +93,12 @@ class Installation(unittest.TestCase):
                 provision(state,vault,lambda *_:"a"*64,put)
             raw=(state/"frontier.json").read_text()
             self.assertNotIn("admin-only",raw)
+            self.assertNotIn("operator-secret",raw)
+            for provider in ("xai","claude","openai"):
+                acl = policies["serie-llm-lab-" + provider]
+                self.assertIn('display-name/serie-llm-' + provider + '"', acl)
+                self.assertNotIn("classifier", acl)
+                self.assertEqual("sys/leases/revoke" in acl, provider == "xai")
             self.assertEqual(len(apps),6)
             routes=json.loads(raw)["routes"]
             self.assertEqual(len(routes),5)
@@ -99,6 +111,7 @@ class Installation(unittest.TestCase):
                     self.assertIn(spec["aud"],policy)
                     self.assertTrue(spec["sub"].startswith("spiffe://"))
             models={k:a["model"] for k,a in json.loads(raw)["agents"].items()}
+            self.assertEqual(models["openai"], "gpt-6-luna")
             self.assertEqual(models["openai-classifier"],models["openai"])
             with patch.dict(os.environ,SERIE_OPENAI_MODEL="gpt-test",SERIE_XAI_MODEL="grok-test"):
                 provision(state,vault,lambda *_:"a"*64,put)

@@ -43,12 +43,12 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", outside));
 <template>
   <div ref="root" class="model-menu" @keydown.esc.stop="close()">
     <button ref="trigger" type="button" class="trigger" aria-haspopup="menu" :aria-expanded="open" :disabled="busy"
-            :aria-label="t('Seleccionar proveedor')" @click="toggle()" @keydown.down.prevent="toggle(true)" @keydown.up.prevent="toggle(true)">
+            :aria-label="t('Seleccionar LLM Provider')" @click="toggle()" @keydown.down.prevent="toggle(true)" @keydown.up.prevent="toggle(true)">
       <span>{{ props.providers.find((p) => p.selected)?.label }}</span>
       <span class="model break" aria-live="polite">{{ model }}</span>
       <svg class="chevron" :class="{ up: open }" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
-    <div v-if="open" class="menu" role="menu" :aria-label="t('Proveedor de inteligencia artificial')"
+    <div v-if="open" class="menu" role="menu" :aria-label="t('LLM Provider')"
          @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.tab="close(false)">
       <span class="label heading">{{ t('Modelo') }}</span>
       <button v-for="provider in providers" :key="provider.id" type="button" class="item" role="menuitemradio"

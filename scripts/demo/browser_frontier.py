@@ -7,8 +7,23 @@ import os
 dist = Path(os.environ.get("XDG_STATE_HOME") or Path.home()/".local/state")/"vault-agentic-serie/portal-web/dist"
 dist = dist.resolve(strict=True)
 routes = ["openai-oidc","openai-spiffe","claude-oidc","claude-spiffe","xai-dynamic"]
-chat = {"messages":[], "models": dict(zip(routes,["gpt-4.1-mini"]*2+["claude-haiku-5-5"]*2+["grok-4.3"]))}
+chat = {"messages":[], "tracing":True, "models": dict(zip(routes,["gpt-6-luna"]*2+["claude-haiku-5-5"]*2+["grok-4.3"]))}
 sent = []
+reports = {}
+
+
+def permissions(route):
+    provider = route.split("-")[0]
+    steps = []
+    for phase in ("classifier", "agent"):
+        base = dict(phase=phase, target=provider, token_hash=phase + "-digest", duration_ms=20)
+        endpoint = "/v1/messages" if provider == "claude" else "/v1/chat/completions"
+        other = "/v1/models" if provider == "xai" else "/v1/files?limit=1"
+        steps.append(dict(base, step_id=phase+"-post", operation="POST", http=200,
+                          detail="POST "+endpoint, answer="OK"))
+        steps.append(dict(base, step_id=phase+"-get", operation="GET", http=401 if provider=="openai" else 403,
+                          detail="GET "+other, message="Missing scopes: api.files.read." if provider=="openai" else "Permission denied."))
+    return dict(trace="fixture-trace", route=route, phases=dict(classifier=True, agent=True), steps=steps)
 
 
 def respond(route):
@@ -16,6 +31,15 @@ def respond(route):
     if url.hostname != "fixture.invalid":
         return route.abort()
     path = url.path
+    if path == "/api/laboratorio":
+        return route.fulfill(json=dict(provider_models=chat["models"], results=reports))
+    if path == "/api/laboratorio/llm-permisos":
+        selected = route.request.post_data_json["route"]
+        report = permissions(selected)
+        reports["llm-permisos/" + selected] = report
+        return route.fulfill(json=report)
+    if path == "/api/task-agents":
+        return route.fulfill(json=dict(ready=False, profiles=[], choices=[]))
     if path == "/api/chat/message":
         sent.append(route.request.post_data_json["route"])
     if path.startswith("/api/chat"):
@@ -35,6 +59,7 @@ with sync_playwright() as pw:
         page.set_default_timeout(5000)
         page.route("**/*", respond)
         page.goto("https://fixture.invalid/"+lang+"/chat.html")
+        expect(page.locator(".tracing-note")).to_contain_text("LangSmith")
         page.locator("#arch-tab-llm").click()
         menu = page.locator(".model-menu .trigger")
         menu.click()
@@ -58,6 +83,28 @@ with sync_playwright() as pw:
             assert sent[-1] == route
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         print(lang,width,sent[-5:])
+        reports.clear()
+        page.goto("https://fixture.invalid/"+lang+"/laboratorio.html?caso=llm-permisos&ruta=openai-oidc")
+        expect(page.locator("#family-provider")).to_have_attribute("aria-selected","true")
+        expect(page.locator("#family-llm")).to_have_count(0)
+        flow = page.locator(".permissions-flow")
+        for i, route in enumerate(routes):
+            if i:
+                page.locator(".provider-lab .trigger").click()
+                page.keyboard.press("ArrowDown")
+                page.keyboard.press("Enter")
+            expect(flow.locator(".exchange")).to_have_count(8 if route=="xai-dynamic" else 12)
+            page.locator(".provider-lab .btn-accent").click()
+            expect(flow.locator(".diagnostic")).to_have_count(2)
+            expect(flow).to_contain_text("api.files.read" if route.startswith("openai") else "Permission denied.")
+            expect(flow.locator("a.exchange").last).to_have_attribute("href", "/trazas?id=fixture-trace&llamada=agent-get")
+            assert (flow.inner_text().count("classifier-digest"), flow.inner_text().count("agent-digest")) == (2, 2)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.reload()
+        expect(flow).to_contain_text("GET /v1/models")
+        expect(flow.locator(".diagnostic")).to_have_count(2)
+        assert len(reports) == 5
+        print(lang, width, "Permisos · selección, resultados, mensajes e historial por ruta")
         page.close()
     chat["models"]={"xai-dynamic":"grok-4.3"}
     page=browser.new_page()

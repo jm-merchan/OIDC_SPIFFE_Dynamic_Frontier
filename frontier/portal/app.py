@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import servicios as svc
-from . import trazas, observability
+from . import trazas, observability, revocaciones, provider_permissions, evidencia
 from . import permisos
 from . import auditoria, idioma, laboratorio, registro, rar, ciba
 from .idioma import t
@@ -113,6 +113,7 @@ class LoginNecesario(Exception):
     pass
 
 
+LLM_CASES = revocaciones.CASES | {"llm-permisos": "Permisos del LLM Provider"}
 OPERACIONES = {
     "/api/ciba/borradores": "Leer los borradores de Alice",
     "/api/chat/message": "Consulta al asistente",
@@ -120,6 +121,7 @@ OPERACIONES = {
     "/api/applications/plans": "Consultar el catálogo",
     "/api/applications/reveal": "Revelar los datos protegidos",
     "/api/applications/submit": "Guardar la solicitud",
+    **{"/api/laboratorio/" + k: v for k, v in LLM_CASES.items()},
     **{"/api/laboratorio/" + k: v for k, v in (laboratorio.ESCENARIOS | registro.ESCENARIOS | rar.ESCENARIOS | {"tareas":"Comprobar permisos por tarea"}).items()},
 }
 
@@ -199,7 +201,7 @@ async def login(request: Request, agent: str="legacy", volver: str="", caso: str
     regreso = "/laboratorio" if volver == "laboratorio" else "/"
     if volver == "tareas":
         regreso = "/laboratorio#agentes-por-tarea"
-    if regreso == "/laboratorio" and caso in (laboratorio.ESCENARIOS | registro.ESCENARIOS | rar.ESCENARIOS):
+    if regreso == "/laboratorio" and caso in (laboratorio.ESCENARIOS | registro.ESCENARIOS | rar.ESCENARIOS | LLM_CASES):
         regreso += "?" + urlencode({"caso":caso})
     pendientes[sid] = dict(state=state, nonce=nonce, verifier=verifier, exp=now+300, agente=agent, regreso=regreso)
     query = urlencode(dict(client_id=cliente["id"], response_type="code", redirect_uri=CALLBACK, ui_locales=idioma.actual.get(),
@@ -383,7 +385,8 @@ def chat(p: Usuario):
               for route, spec in cfg["routes"].items()
               if route in cfg.get("classifiers", {}) and all(spec.get("mapping", {}).values())
               and all(cfg["classifiers"][route].get("mapping", {}).values())}
-    return {"messages": p.mensajes, "pending": p.propuesta, "models": models}
+    return {"messages": p.mensajes, "pending": p.propuesta, "models": models,
+            "tracing": (svc.serie / "tracing-reader.json").is_file()}
 
 
 @app.get("/api/actividad")
@@ -401,10 +404,16 @@ def mensaje(p: Usuario, data: dict):
         raise ValueError("Ruta de inferencia desconocida.")
     p.actividad.clear()
     p.ambito = ""
+    trace = trazas.actual.get()
     try:
         reply = svc.conversar(p, texto, ruta)
     except RuntimeError:
         return fallo(502, "No se pudo completar la consulta del agente.")
+    finally:
+        if trace.route:
+            trace.question = evidencia.texto_eval(texto, p.sub, p.token)
+    if trace.route:
+        trace.answer = evidencia.texto_eval(reply, p.sub, p.token)
     safe_text = t("Datos personales omitidos") if svc.datos_en_chat.search(texto) else texto
     p.mensajes = (p.mensajes + [dict(role="user",text=safe_text),dict(role="assistant",text=reply,route=ruta if not svc.datos_en_chat.search(texto) else None)])[-24:]
     return chat(p)
@@ -498,7 +507,10 @@ def salud():
 
 @app.get("/api/laboratorio")
 def resultados_lab(p: Usuario):
+    models = chat(p)["models"]
     return {"results": {k: laboratorio.presentar(v) for k, v in p.pruebas.items()},
+            "provider_models": models,
+            "inference": models if (svc.serie / "llm-operadores.json").is_file() else {},
             "ciba": (svc.serie / "ciba.json").is_file()}
 
 
@@ -551,6 +563,30 @@ def permisos_lab(request: Request, escenario: str):
     if actual(request) is not p:
         raise LoginNecesario()
     return resultado
+
+
+@app.post("/api/laboratorio/llm-permisos")
+@app.post("/api/laboratorio/llm-baja")
+@app.post("/api/laboratorio/llm-oauth")
+def prueba_llm(request: Request, p: Usuario, data: dict):
+    caso = request.url.path.rsplit("/", 1)[-1]
+    route = data.get("route")
+    if set(data) != {"route"} or not isinstance(route, str) or route not in chat(p)["models"]:
+        return fallo(400, "Ruta de inferencia desconocida.")
+    try:
+        with laboratorio.exclusivo():
+            if caso == "llm-permisos":
+                result = provider_permissions.execute(svc.serie, route)
+            else:
+                result = revocaciones.execute(svc.serie, caso, route)
+    except laboratorio.Ocupado:
+        return fallo(409, "Hay otra prueba en curso.")
+    except revocaciones.RecoveryError:
+        return fallo(503, "Comprueba el registro del agente antes de continuar. Ejecuta ./demo.sh frontier para restaurarlo.")
+    except Exception:
+        return fallo(503, "No se pudo completar la prueba. Consulta la traza de esta ejecución.")
+    p.pruebas[caso + "/" + route if caso == "llm-permisos" else caso] = result
+    return laboratorio.presentar(result)
 
 
 @app.post("/api/laboratorio/{escenario}")

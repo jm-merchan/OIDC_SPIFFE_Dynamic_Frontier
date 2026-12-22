@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumen · LangSmith y las consolas de inferencia</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; color: #10283b; background: #fff; font: 16px/1.5 system-ui, sans-serif }
+  main { width: min(96%, 1720px); margin: 0 auto 2rem }
+  header, nav, footer { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.4rem }
+  header { padding: .8rem 0; justify-content: space-between }
+  h1 { font-size: 1.12rem; margin: 0 }
+  nav { gap: .35rem }
+  a { color: #00645b; text-underline-offset: .21em }
+  a:focus-visible { outline: 3px solid #337dc8; outline-offset: 3px }
+  nav a { padding: .4rem 1rem; text-decoration: none; font-weight: 600; border-radius: .45rem }
+  nav a:hover { background: #e7f2ef }
+  nav a[aria-current] { background: #102e38; color: white }
+  .picture { display: block; cursor: zoom-in }
+  img { display: block; width: 100%; height: auto }
+  footer { padding: .8rem 0; font-size: .93rem }
+  footer a:first-child { font-weight: 650 }
+  p { color: #465e70; margin: .25rem 0 }
+  code { font-size: .94em; overflow-wrap: anywhere }
+  @media (max-width: 700px) {
+    main { width: 94% }
+    header { justify-content: center }
+    footer { gap: .6rem 1rem }
+    .picture { overflow-x: auto }
+    img { min-width: 960px }
+  }
+  @media print {
+    @page { size: landscape; margin: 6mm }
+    header, footer, p { display: none }
+    main { width: 100% }
+    section[hidden] { display: block }
+    section { break-after: page }
+    section:last-child { break-after: auto }
+  }
+</style>
+<main>
+  <header>
+    <h1>Lumen · Trazas de inferencia</h1>
+    <nav aria-label="LLM Provider">
+      <a href="#xai">xAI</a>
+      <a href="#claude">Claude</a>
+      <a href="#openai">OpenAI</a>
+    </nav>
+  </header>
+  <section id="xai" aria-label="xAI">
+    <a class="picture" href="xai.png" aria-label="Ampliar la comparación de xAI">
+      <img src="xai.png" alt="LangSmith y xAI registran la misma solicitud de Grok, con 550 tokens de entrada y 7 de salida." width="3600" height="1800">
+    </a>
+    <footer>
+      <a href="xai.png" download>Descargar PNG</a>
+      <a href="detalle/xai-langsmith.png">Inferencia en LangSmith</a>
+      <a href="detalle/xai-consola.png">Petición en xAI</a>
+    </footer>
+    <p>El campo <code>provider_request_id</code> del agente coincide con el ID del registro de chat de xAI. En ambos figura <code>060a2dc2-1644-9361-b284-8e6fb0643608</code>.</p>
+  </section>
+  <section id="claude" aria-label="Claude">
+    <a class="picture" href="claude.png" aria-label="Ampliar la comparación de Claude">
+      <img src="claude.png" alt="LangSmith y Claude Messages muestran el mismo identificador de solicitud de Claude Haiku. Claude detalla también las lecturas de caché." width="3600" height="1800">
+    </a>
+    <footer>
+      <a href="claude.png" download>Descargar PNG</a>
+      <a href="detalle/claude-langsmith.png">Inferencia en LangSmith</a>
+      <a href="detalle/claude-consola.png">Solicitud en Claude</a>
+    </footer>
+    <p>El campo <code>provider_request_id</code> del agente coincide con la solicitud <code>req_011CiF59MeFBMghJPMtm5jcH</code> de la cuenta de servicio <code>lumen-chatbot-claude</code>.</p>
+  </section>
+  <section id="openai" aria-label="OpenAI">
+    <a class="picture" href="openai.png" aria-label="Ampliar la comparación de OpenAI">
+      <img src="openai.png" alt="Dos turnos de GPT-6 Luna en LangSmith suman cuatro inferencias y 2.002 tokens. OpenAI muestra el mismo total por minuto, sin registros individuales." width="3600" height="1800">
+    </a>
+    <footer>
+      <a href="openai.png" download>Descargar PNG</a>
+      <a href="detalle/openai-oidc-langsmith.png">Turno OIDC</a>
+      <a href="detalle/openai-oidc-agente.png">Agente OIDC</a>
+      <a href="detalle/openai-spiffe-langsmith.png">Turno SPIFFE</a>
+      <a href="detalle/openai-spiffe-agente.png">Agente SPIFFE</a>
+      <a href="detalle/openai-uso.png">Uso en OpenAI</a>
+      <a href="detalle/openai-completions.png">Estado de Completions</a>
+    </footer>
+    <p>Los turnos de las 15:36:08 y 15:36:19 de Madrid coinciden con el consumo de <code>gpt-6-luna</code> a las 14:36 UTC en <code>lumen-vault-demo</code>. Cada clasificador usó 551 tokens de entrada y 35 de salida. Cada agente usó 401 y 14, respectivamente.</p>
+  </section>
+</main>
+<script>
+  function showProvider() {
+    const links = Array.from(document.querySelectorAll('nav a'))
+    const active = links.find(link => link.hash === location.hash) || links[0]
+    for (const link of links) {
+      if (link === active) link.setAttribute('aria-current', 'page')
+      else link.removeAttribute('aria-current')
+      document.getElementById(link.hash.slice(1)).hidden = link !== active
+    }
+    window.scrollTo(0, 0)
+  }
+  addEventListener('hashchange', showProvider)
+  showProvider()
+</script>
+</html>

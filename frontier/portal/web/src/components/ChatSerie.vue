@@ -13,11 +13,13 @@ const signed = ref(false), listo = ref(false), busy = ref(false), aviso = ref(""
 const mensajes = ref<ChatMessage[]>([]), propuesta = ref("");
 const eligiendo = ref(false), planes = ref<{id: number; name: string}[]>([]);
 const models = ref<Record<string,string>>({});
+const tracing = ref(false);
 const providers = computed(() => routes.map(r => ({
   id: r.id, label: r.label + " · " + r.method.split(" · ")[0], selected: Boolean(models.value[r.id]) && r.id === current.value.id,
   configured: Boolean(models.value[r.id]), hint: models.value[r.id] || t("No configurado")
 })));
 function mostrar(r: any) {
+  tracing.value = r.tracing === true;
   models.value = r.models || {};
   configure(models.value);
   mensajes.value = r.messages; propuesta.value = r.pending?.tarifa || ""; }
@@ -63,6 +65,7 @@ async function enviar(text: string) {
         <div class="row opciones"><button v-for="plan in planes" :key="plan.id" type="button" class="btn btn-sm" :disabled="busy" @click="enviar(t('Quiero preparar una solicitud de {plan}.', {plan: plan.name}))">{{ plan.name }}</button></div>
       </div>
       <p v-if="busy" role="status" class="small muted">{{ t('Lumen está preparando tu respuesta…') }}</p>
+      <p v-if="tracing" class="small muted tracing-note">{{ t('LangSmith recibe tu pregunta y la respuesta de Lumen para evaluar el chat. Usa solo datos ficticios.') }}</p>
       <ChatComposer :busy="busy" @send="enviar"><ModelMenu :providers="providers" :model="models[current.id] || t('No configurado')" :busy="busy" @choose="choose"/></ChatComposer>
     </template>
     <div v-else-if="listo" class="card-flat stack acceso"><strong>{{ t('Accede a tu espacio') }}</strong><p class="muted">{{ t('Entra como Alice o Bob para consultar el catálogo y las solicitudes del laboratorio.') }}</p><div><a class="btn btn-accent" href="/auth/login">{{ t('Entrar con Verify') }}</a></div></div>

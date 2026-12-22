@@ -11,6 +11,17 @@ import LabArchitecture from "./LabArchitecture.vue";
 import TaskAgentPanel from "./TaskAgentPanel.vue";
 import LabPermissions from "./LabPermissions.vue";
 
+// Only the Dynamic Frontier overlay supplies these components and their APIs.
+const revocationLab = import.meta.glob("./*RevocationLab.vue", { eager: true, import: "default" })["./RevocationLab.vue"];
+const providerLab = import.meta.glob("./*ProviderPermissionsLab.vue", { eager: true, import: "default" })["./ProviderPermissionsLab.vue"];
+const providerModels = ref<Record<string, string>>({});
+const inference = ref<Record<string, string>>({});
+const llmCases = {
+  "llm-permisos": {title:"Permisos del LLM Provider", goal:"", expected:[]},
+  "llm-baja": {title:"Desregistrar el agente", goal:"", expected:[]},
+  "llm-oauth": {title:"Revocar el token OAuth", goal:"", expected:[]},
+};
+
 const autonomousCases = {
   autonomo: {
     title: "Agente autónomo",
@@ -38,7 +49,7 @@ const autonomousCases = {
     expected: ["El token funciona con la entidad registrada.", "La llamada falla tras eliminar la entidad.", "Tras la restauración, el mismo token recupera el acceso."],
   },
 } as const;
-const scenarios = { ciba:{title:"Aprobar una solicitud con Verify",goal:"",expected:[]}, ...autonomousCases, ...registryCases, ...rarCases, ...sqlCases };
+const scenarios = { ciba:{title:"Aprobar una solicitud con Verify",goal:"",expected:[]}, ...autonomousCases, ...registryCases, ...rarCases, ...sqlCases, ...llmCases };
 type Scenario = keyof typeof scenarios;
 type AutonomousCase = keyof typeof autonomousCases;
 type Family = keyof typeof families;
@@ -48,11 +59,15 @@ const families = {
   registry: { title: "Registro y delegación (OBO)", cases: Object.keys(registryCases) as RegistryCase[] },
   rar: { title: "RAR delegado", cases: Object.keys(rarCases) as RarCase[] },
   sql: { title: "Credenciales SQL", cases: ["revocacion-sql"] as const },
+  provider: { title: "Permisos del LLM Provider", cases: ["llm-permisos"] as const },
+  llm: { title: "Revocaciones LLM", cases: ["llm-baja", "llm-oauth"] as const },
   ciba: {title:"Aprobación CIBA", cases:["ciba"] as const},
 };
 const cibaReady = ref(false);
 const cibaStatus = ref("");
-const familyKeys = computed(() => (Object.keys(families) as Family[]).filter(key => key !== "ciba" || cibaReady.value));
+const familyKeys = computed(() => (Object.keys(families) as Family[]).filter(key =>
+  key === "provider" ? Boolean(providerLab && Object.keys(providerModels.value).length) :
+  key === "llm" ? Boolean(revocationLab && Object.keys(inference.value).length) : key !== "ciba" || cibaReady.value));
 const requested = new URLSearchParams(location.search).get("caso");
 const initial: Scenario = requested && Object.hasOwn(scenarios, requested) ? requested as Scenario : "autonomo";
 interface Result {
@@ -63,6 +78,8 @@ interface Result {
 
 const selected = ref<Scenario>(initial);
 const family = computed<Family>(() => {
+  if (selected.value === "llm-permisos") return "provider";
+  if (Object.hasOwn(llmCases, selected.value)) return "llm";
   if (selected.value === "ciba") return "ciba";
   if (isRegistryCase(selected.value)) return "registry";
   if (isRarCase(selected.value)) return "rar";
@@ -82,7 +99,7 @@ function readPermissions(value: {scenario: string; comparison?: Comparison; logi
 }
 const expectedOpen = ref(true);
 const resultOpen = ref(true);
-const lastChoice: Record<Family, Scenario> = { ciba: "ciba", autonomous: "autonomo", registry: "registro-deshabilitar", rar: "rar-permitidos", sql: "revocacion-sql" };
+const lastChoice: Record<Family, Scenario> = { provider: "llm-permisos", llm: "llm-baja", ciba: "ciba", autonomous: "autonomo", registry: "registro-deshabilitar", rar: "rar-permitidos", sql: "revocacion-sql" };
 function choose(id: Scenario) {
   if (selected.value === id) return;
   lastChoice[family.value] = selected.value;
@@ -105,7 +122,7 @@ function moveFamily(event: KeyboardEvent) {
   document.getElementById("family-" + next)?.focus();
 }
 const scenario = computed(() => scenarios[selected.value]);
-const results = ref<Partial<Record<Scenario | "tareas", Result>>>({});
+const results = ref<Partial<Record<Scenario | "tareas" | `llm-permisos/${string}`, Result>>>({});
 const result = computed(() => results.value[selected.value]);
 const loading = ref(true);
 const running = ref(false);
@@ -141,8 +158,10 @@ async function load(refresh = false) {
     const history = await api.get("/api/laboratorio");
     if (authenticated.value) {
       results.value = history.results;
+      inference.value = history.inference || {};
+      providerModels.value = history.provider_models || {};
       cibaReady.value = history.ciba === true;
-      if (!cibaReady.value && selected.value === "ciba") choose("autonomo");
+      if (!familyKeys.value.includes(family.value)) choose("autonomo");
     }
   } catch (e) { historyError.value = errorText(e); }
   finally { loading.value = false; }
@@ -179,7 +198,7 @@ onBeforeUnmount(() => window.removeEventListener("lumen:auth", authChanged));
     <p v-if="loading" role="status">{{ t('Cargando el laboratorio…') }}</p>
     <div v-else-if="signedOut" class="card stack">
       <p>{{ t('Entra con Alice o Bob para ejecutar las pruebas y consultar tus resultados.') }}</p>
-      <div><a class="btn btn-accent" href="/auth/login">{{ t('Entrar con Verify') }}</a></div>
+      <div><a class="btn btn-accent" :href="'/auth/login?volver=laboratorio&amp;caso=' + encodeURIComponent(selected)">{{ t('Entrar con Verify') }}</a></div>
     </div>
     <template v-else>
       <p v-if="historyError" class="notice notice-warn" role="alert">{{ historyError }}
@@ -193,14 +212,19 @@ onBeforeUnmount(() => window.removeEventListener("lumen:auth", authChanged));
                     @click="family !== id && choose(lastChoice[id])" @keydown="moveFamily">{{ t(families[id].title) }}</button>
           </div>
           <div id="family-cases" role="tabpanel" :aria-labelledby="'family-' + family">
-            <div class="row options" role="group" :aria-label="t('Escenarios de prueba')">
+            <div v-if="family !== 'provider'" class="row options" role="group" :aria-label="t('Escenarios de prueba')">
               <button v-for="id in families[family].cases" :key="id" class="btn btn-sm" type="button"
                       :aria-pressed="selected === id" :disabled="running" @click="choose(id)">{{ t(scenarios[id].title) }}</button>
             </div>
           </div>
         </div>
-        <LabArchitecture :scenario="selected" :person="sessionName" :agent="sessionAgentLabel" :comparison="comparison" :ciba-status="cibaStatus"/>
-        <div class="scenario-grid">
+        <component v-if="family === 'llm'" :is="revocationLab" :scenario="selected" :models="inference"
+          :previous="result" v-model:running="running" @report="results[selected] = $event"/>
+        <component v-else-if="family === 'provider' && Object.keys(providerModels).length" :is="providerLab"
+          :models="providerModels" :reports="results" v-model:running="running"
+          @report="results[`llm-permisos/${$event.route}`] = $event"/>
+        <LabArchitecture v-else :scenario="selected" :person="sessionName" :agent="sessionAgentLabel" :comparison="comparison" :ciba-status="cibaStatus"/>
+        <div v-if="!Object.hasOwn(llmCases, selected)" class="scenario-grid">
           <div class="scenario-main stack">
             <CibaApproval v-if="selected === 'ciba'" @status="cibaStatus = $event"/>
             <article v-else class="card stack">

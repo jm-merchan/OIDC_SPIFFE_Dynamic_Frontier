@@ -292,7 +292,7 @@ def inventario_llm(llamada, serie, url, ca):
         if llamada["vault_path"] == ruta and bloque in hcl:
             if llamada.get("audience") != aud:
                 raise ValueError("Audiencia inesperada")
-            llamada["condition"] = t("Audiencia exigida por la ACL") + " · " + aud
+            llamada.setdefault("condition", t("Audiencia exigida por la ACL") + " · " + aud)
     filas = reglas(normalized)
     policy = dict(name=nombre, source="serie", available=filas is not None, rules=filas or [], hcl=hcl)
     return dict(agent=dict(name=nombre, policies=[policy], message="La identidad no está activa en este momento."
